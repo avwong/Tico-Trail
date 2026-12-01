@@ -20,6 +20,7 @@ function init() {
 export async function connectWallet(): Promise<string> {
   init()
   const { address } = await StellarWalletsKit.authModal()
+  accessGranted = true
   localStorage.setItem('tico:wallet', address)
   return address
 }
@@ -45,9 +46,25 @@ export async function disconnectWallet() {
   }
 }
 
+let accessGranted = false
+
+/**
+ * Al recargar la página la sesión se recupera de la memoria del kit, pero la
+ * wallet (p. ej. Varial/Freighter) puede no tener este sitio autorizado y
+ * deja el botón "Confirm" deshabilitado ("not currently connected").
+ * Antes de la primera firma pedimos acceso; si ya estaba autorizado no
+ * aparece nada.
+ */
+async function ensureAccess() {
+  if (accessGranted) return
+  await StellarWalletsKit.fetchAddress()
+  accessGranted = true
+}
+
 /** Firma con la wallet seleccionada (se la pasamos a los bindings). */
 export const signTransaction: Signer = async (xdr, opts) => {
   init()
+  await ensureAccess()
   // Si la wallet está en Mainnet no puede firmar: avisamos antes de abrirla.
   try {
     const { networkPassphrase } = await StellarWalletsKit.getNetwork()
