@@ -4,11 +4,17 @@ import { getRoom, type Room } from '../lib/stellar'
 
 export const POLL_MS = 2500
 
+/** Huella de toda la sala (los u64 llegan como bigint). */
+function signature(r: Room): string {
+  return JSON.stringify(r, (_k, v) => (typeof v === 'bigint' ? v.toString() : v instanceof Uint8Array ? Array.from(v).join(',') : v))
+}
+
 export function useRoom(code: string | null) {
   const [room, setRoom] = useState<Room | null>(null)
   const [missing, setMissing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const busy = useRef(false)
+  const lastSig = useRef('')
 
   const refresh = useCallback(async () => {
     if (!code || busy.current) return
@@ -16,10 +22,13 @@ export function useRoom(code: string | null) {
     try {
       const r = await getRoom(code)
       if (r) {
-        // Solo re-renderiza si algo cambió (seq sube con cada evento).
-        setRoom((old) =>
-          old && old.seq === r.seq && old.status.tag === r.status.tag && old.deadline === r.deadline ? old : r,
-        )
+        // Solo re-renderiza si algo cambió. Ojo: comparar solo `seq` no basta,
+        // porque un commit/reveal de duelo cambia la sala sin agregar eventos.
+        const sig = signature(r)
+        if (sig !== lastSig.current) {
+          lastSig.current = sig
+          setRoom(r)
+        }
         setMissing(false)
       } else {
         setMissing(true)
@@ -35,6 +44,7 @@ export function useRoom(code: string | null) {
   useEffect(() => {
     setRoom(null)
     setMissing(false)
+    lastSig.current = ''
     if (!code) return
     refresh()
     const id = setInterval(refresh, POLL_MS)
