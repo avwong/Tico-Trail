@@ -195,3 +195,16 @@ footer { text-align: center; font-size: 9px; padding: 16px; color: var(--sea-dar
 /* ---------------- sesión de juego */
 .session { font-size: 8px; display: flex; align-items: center; gap: 6px; color: var(--paper); }
 .session.on { background: #1b5e20; padding: 3px 6px; border: 2px solid var(--ink); color: #b9f6ca; }
+
+/* ---------------- anuncios */
+.announce {
+  position: absolute; left: 50%; top: 16%; transform: translate(-50%, -50%);
+  width: min(86%, 520px); padding: 12px 14px; text-align: center;
+  background: var(--paper); border: 5px solid var(--ink);
+  box-shadow: 0 0 0 4px var(--ink), 8px 8px 0 rgba(0, 0, 0, 0.4);
+  animation: pop 0.18s steps(3);
+}
+.announce p { margin: 4px 0; font-size: 11px; }
+.announce p:first-child { font-size: 13px; color: var(--sea-dark); }
+@keyframes pop { from { transform: translate(-50%, -50%) scale(0.7); } to { transform: translate(-50%, -50%) scale(1); } }
+.waitbox { text-align: center; background: #fff3c4; }

@@ -5,6 +5,7 @@ import {
   PLAYER_COLORS, describe, myIndex, playerName, shortAddr, tileLabel, zoneOf,
 } from '../lib/game'
 import { useCountdown } from '../hooks/useRoom'
+import { useReplay } from '../hooks/useReplay'
 import BoardCanvas from './BoardCanvas'
 import DuelPanel from './DuelPanel'
 import Dice from './Dice'
@@ -28,15 +29,19 @@ export default function Game({ room, tiles, me, act, run, busy, onExit }: Props)
   const finished = status === 'Finished'
   const winnerIdx = room.players.findIndex((p) => p.addr === room.winner)
   const expired = left < 0
+  // Anuncios de 3 s: mientras se muestran, nadie del lado de este jugador actúa.
+  const replay = useReplay(room, idx, tiles)
+  const shownPlayers = room.players.map((p, i) => ({ ...p, pos: replay.positions[i] ?? p.pos }))
+  const scene = replay.scene
 
   return (
     <div className="game">
       <div className="board-wrap">
         <BoardCanvas
           tiles={tiles}
-          players={room.players}
-          turn={room.turn}
-          active={!finished}
+          players={shownPlayers}
+          turn={scene ? scene.player : room.turn}
+          active={!finished || !!scene}
           onHover={setHover}
         />
         <div className="hover-info">
@@ -44,7 +49,14 @@ export default function Game({ room, tiles, me, act, run, busy, onExit }: Props)
             ? `Casilla ${hover} · ${zoneOf(hover)}${tileLabel(tiles[hover]) ? ' · ' + tileLabel(tiles[hover]) : ''}`
             : `Sala ${room.code}${room.practice ? ' · práctica' : ''} · pasa el mouse por una casilla`}
         </div>
-        {finished && (
+        {scene && (
+          <div className="announce" style={{ borderColor: PLAYER_COLORS[scene.player] }}>
+            {scene.lines.map((l, i) => (
+              <p key={i}>{l}</p>
+            ))}
+          </div>
+        )}
+        {finished && !replay.playing && (
           <div className="overlay">
             <div className="panel win">
               <h2>🏆 ¡Tesoro encontrado!</h2>
@@ -88,9 +100,13 @@ export default function Game({ room, tiles, me, act, run, busy, onExit }: Props)
           </ul>
         </div>
 
-        {status === 'Dueling' && <DuelPanel room={room} me={me} act={act} run={run} />}
+        {replay.playing && (
+          <div className="panel waitbox">⏳ Mira lo que pasó en el tablero…</div>
+        )}
 
-        {(status === 'Playing' || status === 'ChoosingRival') && (
+        {!replay.playing && status === 'Dueling' && <DuelPanel room={room} me={me} act={act} run={run} />}
+
+        {!replay.playing && (status === 'Playing' || status === 'ChoosingRival') && (
           <div className="panel turnbox">
             <div className="row center">
               <Dice value={room.last_roll || 1} rolling={busy && myTurn} />
