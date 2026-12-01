@@ -7,7 +7,8 @@ export default function HowToPlay() {
         <li>
           <b>Conecta tu wallet.</b> Usa Freighter/Varial (u otra wallet de Stellar) puesta en la red
           <b> Testnet</b>, no en Mainnet. Tu cuenta necesita XLM de prueba: son gratis y si no tienes, la
-          página te ofrece un botón para conseguirlos.
+          página te ofrece un botón para conseguirlos. En tu primera jugada la wallet te pide{' '}
+          <b>una sola firma</b> para activar tu sesión de juego; después juegas sin más ventanas.
         </li>
         <li>
           <b>Escoge cómo jugar.</b>
