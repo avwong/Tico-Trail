@@ -2,7 +2,7 @@
 // No hay servidor: lecturas = simulaciones contra el RPC; escrituras =
 // transacciones firmadas por la wallet del jugador.
 import { Buffer } from 'buffer'
-import { Client, networks, SorobanDataBuilder, contract } from 'tico_trail'
+import { Client, networks, SorobanDataBuilder, contract, rpc } from 'tico_trail'
 import type { Room, Board, PlayerStats, RankEntry } from 'tico_trail'
 
 export type { Room, Board, PlayerStats, RankEntry, Player, Duel, LogEntry, Tile } from 'tico_trail'
@@ -61,6 +61,7 @@ const ERRORS: Record<number, string> = {
   20: 'No se pudo generar un código de sala.',
   25: 'La partida todavía no termina.',
   26: 'El resultado ya se registró.',
+  27: 'Llave de sesión inválida.',
 }
 
 /** La cuenta no existe en Testnet hasta que recibe XLM (Friendbot). */
@@ -162,22 +163,49 @@ export async function getRanking(): Promise<RankEntry[]> {
 
 // ---------------------------------------------------------------- acciones
 
-export function actions(address: string, sign: Signer) {
-  const c = writer(address, sign)
+/**
+ * Acciones del juego "a nombre de" `player`. La transacción la arma y paga
+ * `source` y la firma `sign`: puede ser la wallet del jugador (source = player)
+ * o su llave de sesión (source = llave), y entonces no se abre la wallet.
+ */
+export function actions(player: string, sign: Signer, source: string = player) {
+  const c = writer(source, sign)
   return {
-    createRoom: () => send(c.create_room({ creator: address })),
-    createPractice: () => send(c.create_practice({ player: address })),
-    joinRoom: (code: string) => send(c.join_room({ code, player: address })),
-    leaveRoom: (code: string) => send(c.leave_room({ code, player: address })),
-    startGame: (code: string) => send(c.start_game({ code, creator: address })),
-    roll: (code: string) => send(c.roll({ code, player: address })),
-    chooseRival: (code: string, rival: number) => send(c.choose_rival({ code, player: address, rival })),
-    autoRoll: (code: string) => send(c.auto_roll({ code, caller: address })),
-    commitMove: (code: string, hash: Buffer) => send(c.commit_move({ code, player: address, hash })),
+    createRoom: () => send(c.create_room({ creator: player })),
+    createPractice: () => send(c.create_practice({ player })),
+    joinRoom: (code: string) => send(c.join_room({ code, player })),
+    leaveRoom: (code: string) => send(c.leave_room({ code, player })),
+    startGame: (code: string) => send(c.start_game({ code, creator: player })),
+    roll: (code: string) => send(c.roll({ code, player })),
+    chooseRival: (code: string, rival: number) => send(c.choose_rival({ code, player, rival })),
+    autoRoll: (code: string) => send(c.auto_roll({ code, caller: player })),
+    commitMove: (code: string, hash: Buffer) => send(c.commit_move({ code, player, hash })),
     revealMove: (code: string, choice: number, salt: Buffer) =>
-      send(c.reveal_move({ code, player: address, choice, salt })),
-    duelRoll: (code: string) => send(c.duel_roll({ code, player: address })),
+      send(c.reveal_move({ code, player, choice, salt })),
+    duelRoll: (code: string) => send(c.duel_roll({ code, player })),
     recordResult: (code: string) => send(c.record_result({ code })),
+    endSession: () => send(c.end_session({ player })),
+  }
+}
+
+/** Registra la llave de sesión: esto sí lo firma la wallet (una vez). */
+export function startSessionTx(player: string, sessionKey: string, walletSign: Signer) {
+  return send(writer(player, walletSign).start_session({ player, session: sessionKey }))
+}
+
+/** Llave de sesión vigente registrada en el contrato para el jugador (o null). */
+export async function getSessionKey(player: string): Promise<string | null> {
+  const list = (await reader.get_session({ player })).result
+  return list.length ? list[0].key : null
+}
+
+/** ¿Existe la cuenta en Testnet? (una cuenta nueva no existe hasta recibir XLM). */
+export async function accountExists(address: string): Promise<boolean> {
+  try {
+    await new rpc.Server(RPC_URL).getAccount(address)
+    return true
+  } catch {
+    return false
   }
 }
 
