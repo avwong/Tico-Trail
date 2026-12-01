@@ -21,6 +21,8 @@ console.log('sesión registrada:', (await getSessionKey(me)) === key.publicKey()
 
 const a = sessionActions(me, key)
 const salt = newSalt()
+// Nunca llamamos auto_roll: si un duelo dependiera del plazo, la partida se trabaría.
+let rpsDuels = 0
 const code = await a.createPractice()
 console.log('sala', code)
 for (let i = 0; i < 150; i++) {
@@ -37,9 +39,16 @@ for (let i = 0; i < 150; i++) {
     const d = r.duel[0]
     const phase = d.phase.tag
     if (phase === 'Roll') await a.duelRoll(code)
-    else if (phase === 'Commit') await a.commitMove(code, await commitment(1, salt))
+    else if (phase === 'Commit') {
+      rpsDuels++
+      await a.commitMove(code, await commitment(1, salt))
+      // Como en el frontend: revelar en cuanto el rival se comprometió.
+      const after = (await getRoom(code))!.duel[0]
+      if (after?.phase.tag === 'Reveal') await a.revealMove(code, 1, Buffer.from(salt))
+    }
     else await a.revealMove(code, 1, Buffer.from(salt))
     console.log('  duelo', d.kind.tag, phase)
   }
 }
 console.log('firmas de la wallet en toda la partida:', walletSignatures)
+console.log('rondas de piedra-papel-tijera resueltas sin esperar plazo:', rpsDuels)
