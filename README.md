@@ -16,12 +16,29 @@ cada 2,5 s directamente del RPC de Testnet.
 
 ## Cómo se juega
 
-1. Conectá tu wallet (Freighter/Varial, xBull, Albedo…) con XLM de Testnet
-   ([faucet](https://lab.stellar.org/account/fund?$=network$id=testnet)).
-2. **Crear sala** → el contrato devuelve un **código de 4 letras** para compartir.
-   Los demás entran con **Unirse**. El creador inicia cuando hay **entre 2 y 4** jugadores.
-3. **Práctica**: sala de 1 humano contra el **Mono Congo**, un rival automático que el contrato juega
-   **en la misma transacción** que tu tirada (todo on-chain, sin servidor).
+1. **Conecta tu wallet.** Usa Freighter/Varial (u otra wallet de Stellar) puesta en la red **Testnet**,
+   no en Mainnet. Tu cuenta necesita XLM de prueba, que son gratis: si no tienes, la página te ofrece
+   fondearla con Friendbot o con el [faucet de Testnet](https://lab.stellar.org/account/fund?$=network$id=testnet).
+2. **Escoge cómo jugar.**
+   - **Crear sala:** recibes un código de 4 letras para compartir con tus amigos.
+   - **Unirse:** escribe el código que te pasaron y entra a esa sala.
+   - **Práctica:** juegas solo contra el **Mono Congo**, un rival automático que el contrato mueve
+     **en la misma transacción** que tu tirada (todo on-chain, sin servidor).
+3. **Empieza la partida.** Quien creó la sala presiona "Iniciar" cuando hay entre 2 y 4 jugadores.
+   Todos empiezan en la salida (casilla 0).
+4. **Tira el dado en tu turno.** Tienes **15 segundos**. Si sacas de 1 a 5, avanzas esa cantidad. Si no
+   tiras a tiempo, cualquier otro jugador puede pedir una tirada automática por ti.
+5. **¿Sacaste 6? ¡Duelo!** No avanzas: escoges a qué rival retar.
+6. **Cuidado con las casillas llenas.** En cada casilla caben máximo 2 jugadores. Si caes donde ya hay
+   alguien, hay duelo: quien gana se queda y quien pierde retrocede.
+7. **Así se gana un duelo.** El juego escoge al azar entre piedra, papel o tijera (cada uno elige en
+   secreto y luego revela) o un duelo de dados (gana el número más alto). Si empatan, se repite. Quien
+   pierde retrocede **5** si el duelo fue por sacar 6, o **3** si fue por chocar.
+8. **Aprovecha (o sufre) las casillas especiales:** 🐸 tiras otra vez · 🌩️ pierdes tu próximo turno ·
+   🌊 retrocedes 2 · 🚇 Túnel Zurquí: avanzas 2 · 🌋 vuelves al inicio de la montaña · ⬆️/⬇️ avanzas o
+   retrocedes lo que indica. Solo cuenta la casilla donde caes con el dado.
+9. **Llega al tesoro.** Gana quien llegue primero a la casilla 30 (si el dado te pasa, igual cuenta).
+   Al final presiona "Guardar resultado" para sumar la partida a tu perfil y al ranking.
 
 ### Reglas
 
