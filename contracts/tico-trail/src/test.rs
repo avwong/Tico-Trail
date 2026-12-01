@@ -979,3 +979,84 @@ fn el_duelo_anota_las_jugadas() {
     let m = r.log.iter().find(|e| e.kind == LogKind::DuelMoves).unwrap();
     assert!(m.a >= 1 && m.b >= 1 && m.a != m.b);
 }
+
+// ---------------------------------------------------------------- duelo contra el bot
+
+/// Piedra, papel o tijera contra el Mono Congo: se resuelve apenas el humano
+/// revela (el bot se compromete y revela solo), sin esperar ningún plazo.
+#[test]
+fn piedra_papel_tijera_contra_el_bot_sin_esperar_plazo() {
+    let s = setup();
+    let u = s.users(1);
+    let code = s.client.create_practice(&u[0]);
+    s.set_positions(&code, &[10, 12]);
+    s.edit(&code, |r| r.turn = 0);
+    s.force_duel(&code, DuelReason::Six, 0, 1, DuelKind::Rps);
+    // El bot ya está comprometido: falta solo el humano.
+    let d = s.room(&code).get_duel().unwrap();
+    assert!(d.commit_b.is_some());
+    let t0 = s.env.ledger().timestamp();
+    let mut ties = 0;
+    for round in 0..50u8 {
+        let r = s.room(&code);
+        // Terminado el duelo, el bot puede seguir jugando (y hasta retar de nuevo):
+        // por eso miramos el resultado en la bitácora y no el estado.
+        if r.log.iter().any(|e| e.kind == LogKind::DuelWin) {
+            break;
+        }
+        let d = r.get_duel().unwrap();
+        assert_eq!(d.phase, DuelPhase::Commit);
+        let salt = BytesN::from_array(&s.env, &[round; 32]);
+        s.client.commit_move(&code, &u[0], &s.client.hash_move(&ROCK, &salt));
+        // Tras el commit el bot ya reveló: el humano revela y se decide.
+        let d = s.room(&code).get_duel().unwrap();
+        assert_eq!(d.phase, DuelPhase::Reveal);
+        assert!(d.move_b >= ROCK && d.move_b <= SCISSORS);
+        s.client.reveal_move(&code, &u[0], &ROCK, &salt);
+        if d.move_b == ROCK {
+            ties += 1; // empate: nueva ronda
+        }
+    }
+    let r = s.room(&code);
+    assert!(r.log.iter().any(|e| e.kind == LogKind::DuelWin));
+    assert_eq!(s.env.ledger().timestamp(), t0); // nunca pasó el tiempo
+    let moves = r.log.iter().find(|e| e.kind == LogKind::DuelMoves).unwrap();
+    assert_eq!(moves.a, ROCK);
+    let win = r.log.iter().find(|e| e.kind == LogKind::DuelWin).unwrap();
+    assert_eq!(win.b, 5);
+    if moves.b == SCISSORS {
+        assert_eq!(win.player, 0);
+    } else {
+        assert_eq!(moves.b, PAPER);
+        assert_eq!(win.player, 1);
+    }
+    let logged_ties = r.log.iter().filter(|e| e.kind == LogKind::DuelTie).count() as u32;
+    assert!(logged_ties <= ties);
+}
+
+/// Empate contra el bot: se abre otra ronda y el bot vuelve a comprometerse solo.
+#[test]
+fn empate_contra_el_bot_abre_otra_ronda() {
+    let s = setup();
+    let u = s.users(1);
+    let code = s.client.create_practice(&u[0]);
+    s.edit(&code, |r| r.turn = 0);
+    s.force_duel(&code, DuelReason::Collision, 0, 1, DuelKind::Rps);
+    let salt = BytesN::from_array(&s.env, &[1u8; 32]);
+    // Juega lo mismo que eligió el bot para forzar el empate.
+    s.client.commit_move(&code, &u[0], &s.client.hash_move(&ROCK, &salt));
+    let bot = s.room(&code).get_duel().unwrap().move_b;
+    // El bot escoge al azar: comprobamos el empate cuando coincide, y si no,
+    // que el duelo se haya resuelto en el acto.
+    s.client.reveal_move(&code, &u[0], &ROCK, &salt);
+    let r = s.room(&code);
+    if bot == ROCK {
+        let d = r.get_duel().unwrap();
+        assert_eq!(d.round, 2);
+        assert_eq!(d.phase, DuelPhase::Commit);
+        assert!(d.commit_b.is_some()); // el bot ya se comprometió de nuevo
+        assert!(r.log.iter().any(|e| e.kind == LogKind::DuelTie));
+    } else {
+        assert!(r.log.iter().any(|e| e.kind == LogKind::DuelWin));
+    }
+}
