@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { actions, friendlyError, fundWithFriendbot, getBoard, CONTRACT_ID, NO_ACCOUNT, type Tile } from './lib/stellar'
+import { actions, friendlyError, fundWithFriendbot, getBoard, CONTRACT_ID, NO_ACCOUNT, WRONG_NETWORK, type Tile } from './lib/stellar'
 import { connectWallet, disconnectWallet, restoreWallet, signTransaction } from './lib/wallet'
 import { shortAddr } from './lib/game'
 import { useRoom } from './hooks/useRoom'
 import Home from './components/Home'
 import Lobby from './components/Lobby'
 import Game from './components/Game'
+import HowToPlay from './components/HowToPlay'
 
 function codeFromHash() {
   const m = location.hash.match(/^#\/sala\/([A-Z]{4})$/i)
@@ -93,16 +94,32 @@ export default function App() {
         <div className="toast error" onClick={() => setError(null)}>
           ⚠️ {error}
           {error === NO_ACCOUNT && address && (
-            <button
-              className="btn btn-small btn-green"
-              style={{ marginLeft: 10 }}
-              onClick={(e) => {
-                e.stopPropagation()
-                run('Pidiendo XLM de prueba a Friendbot…', () => fundWithFriendbot(address))
-              }}
-            >
-              Fondear con Friendbot
-            </button>
+            <div className="toast-help" onClick={(e) => e.stopPropagation()}>
+              <p>
+                Es posible que tu cuenta no tenga fondos. En Testnet una cuenta solo existe después de
+                recibir XLM de prueba (son gratis). Puedes fondearla en el{' '}
+                <a
+                  href={`https://lab.stellar.org/account/fund?$=network$id=testnet`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  faucet de Stellar Laboratory
+                </a>{' '}
+                o con este botón:
+              </p>
+              <button
+                className="btn btn-small btn-green"
+                onClick={() => run('Pidiendo XLM de prueba a Friendbot…', () => fundWithFriendbot(address))}
+              >
+                Fondear con Friendbot
+              </button>
+            </div>
+          )}
+          {error === WRONG_NETWORK && (
+            <p className="toast-help small">
+              Abre tu wallet (Freighter/Varial), ve a la configuración de red y escoge <b>Testnet</b>.
+              Luego vuelve a intentarlo.
+            </p>
           )}
         </div>
       )}
@@ -115,6 +132,10 @@ export default function App() {
               Un juego de tablero on-chain para 2 a 4 jugadores en Stellar Testnet. Conecta una wallet
               (Freighter, xBull, Albedo…) con fondos de Testnet para jugar.
             </p>
+            <p className="note">
+              ⚠️ Importante: tu wallet debe estar en la red <b>Testnet</b>, no en Mainnet. Recomendamos
+              Freighter (ahora llamada Varial): ábrela, ve a la configuración de red y escoge Testnet.
+            </p>
             <button className="btn btn-big" onClick={connect}>Conectar wallet</button>
             <p className="muted small">
               ¿Sin XLM de prueba? Usa el{' '}
@@ -125,6 +146,7 @@ export default function App() {
             </p>
           </section>
         )}
+        {!address && !code && <HowToPlay />}
 
         {address && act && !code && <Home address={address} act={act} run={run} onEnter={enter} />}
 

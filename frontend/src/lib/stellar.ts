@@ -66,6 +66,9 @@ const ERRORS: Record<number, string> = {
 /** La cuenta no existe en Testnet hasta que recibe XLM (Friendbot). */
 export const NO_ACCOUNT = 'Tu cuenta todavía no existe en Testnet: necesita XLM de prueba.'
 
+/** La wallet está en Mainnet (u otra red) y no puede firmar transacciones de Testnet. */
+export const WRONG_NETWORK = 'Tu wallet está en otra red (por ejemplo Mainnet). Este juego funciona en Testnet.'
+
 /** Pide 10 000 XLM de prueba a Friendbot para crear/fondear la cuenta en Testnet. */
 export async function fundWithFriendbot(address: string): Promise<void> {
   const res = await fetch(`https://friendbot.stellar.org/?addr=${encodeURIComponent(address)}`)
@@ -82,6 +85,7 @@ export function friendlyError(e: unknown): string {
   if (/rejected|declined|denied|cancel/i.test(msg)) return 'Firma cancelada en la wallet.'
   if (/txBadSeq/i.test(msg)) return 'Secuencia de cuenta desactualizada, intenta de nuevo.'
   if (/account not found/i.test(msg)) return NO_ACCOUNT
+  if (/WRONG_NETWORK|set to main ?net|wrong network|network mismatch|different network/i.test(msg)) return WRONG_NETWORK
   return msg.length > 180 ? msg.slice(0, 180) + '…' : msg
 }
 

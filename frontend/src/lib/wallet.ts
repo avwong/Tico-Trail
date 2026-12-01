@@ -48,6 +48,14 @@ export async function disconnectWallet() {
 /** Firma con la wallet seleccionada (se la pasamos a los bindings). */
 export const signTransaction: Signer = async (xdr, opts) => {
   init()
+  // Si la wallet está en Mainnet no puede firmar: avisamos antes de abrirla.
+  try {
+    const { networkPassphrase } = await StellarWalletsKit.getNetwork()
+    if (networkPassphrase && networkPassphrase !== Networks.TESTNET) throw new Error('WRONG_NETWORK')
+  } catch (e) {
+    if (e instanceof Error && e.message === 'WRONG_NETWORK') throw e
+    // Algunas wallets no informan la red: seguimos y que la wallet decida.
+  }
   return StellarWalletsKit.signTransaction(xdr, {
     networkPassphrase: opts?.networkPassphrase ?? Networks.TESTNET,
     address: opts?.address,
