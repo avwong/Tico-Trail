@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react'
 import { getRanking, getStats, type Actions, type PlayerStats, type RankEntry } from '../lib/stellar'
 import { shortAddr } from '../lib/game'
+import HowToPlay from './HowToPlay'
 
 type Props = {
   address: string
@@ -93,17 +94,7 @@ export default function Home({ address, act, run, onEnter }: Props) {
         )}
       </section>
 
-      <section className="panel rules">
-        <h2>Cómo se juega</h2>
-        <ul>
-          <li>2 a 4 jugadores. El creador inicia la partida.</li>
-          <li>Dado 1-5: avanzas. Dado 6: ¡duelo contra el rival que escojas!</li>
-          <li>Si caes donde hay otro jugador, también hay duelo (máx. 2 por casilla).</li>
-          <li>Duelo: piedra-papel-tijera (commit-reveal) o dados. Pierdes: retrocedes 5 (por 6) o 3 (por choque).</li>
-          <li>Tienes 15 s para tirar; si no, cualquiera puede forzar tu tirada.</li>
-          <li>🐸 tira otra vez · 🌩️ pierdes turno · 🌊 retrocede 2 · 🚇 Túnel Zurquí avanza 2 · 🌋 vuelves a la montaña.</li>
-        </ul>
-      </section>
+      <HowToPlay />
     </div>
   )
 }

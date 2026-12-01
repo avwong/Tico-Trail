@@ -168,3 +168,26 @@ footer { text-align: center; font-size: 9px; padding: 16px; color: var(--sea-dar
   .home, .game { grid-template-columns: 1fr; }
   body { font-size: 10px; }
 }
+
+/* ---------------- ayudas en los avisos */
+.toast-help { margin-top: 8px; cursor: default; font-size: 9px; line-height: 1.8; }
+.toast-help p { margin: 0 0 8px; }
+.toast-help a { color: var(--sea-dark); font-weight: bold; }
+.note {
+  background: #fff3c4; border: 3px dashed var(--ink); padding: 8px; font-size: 9px; text-align: left;
+}
+
+/* ---------------- cómo se juega */
+.steps { padding-left: 0; margin: 0; list-style: none; counter-reset: paso; }
+.steps > li {
+  counter-increment: paso; position: relative; padding: 8px 8px 8px 44px; margin-bottom: 8px;
+  background: #fffdf3; border: 3px solid var(--ink);
+}
+.steps > li::before {
+  content: counter(paso); position: absolute; left: 6px; top: 6px; width: 26px; height: 26px;
+  display: grid; place-items: center; background: var(--sea); color: var(--sun);
+  border: 3px solid var(--ink); font-size: 11px;
+}
+.steps b { color: var(--sea-dark); }
+.steps ul { margin: 6px 0 0; padding-left: 16px; }
+.steps ul li { margin-bottom: 4px; }
