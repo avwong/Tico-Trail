@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { actions, friendlyError, fundWithFriendbot, getBoard, CONTRACT_ID, NO_ACCOUNT, WRONG_NETWORK, type Tile } from './lib/stellar'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Keypair } from 'tico_trail'
+import { actions, friendlyError, type Actions, fundWithFriendbot, getBoard, CONTRACT_ID, NO_ACCOUNT, WRONG_NETWORK, type Tile } from './lib/stellar'
 import { connectWallet, disconnectWallet, restoreWallet, signTransaction } from './lib/wallet'
 import { shortAddr } from './lib/game'
+import { activeSession, createSession, forgetSession, sessionActions } from './lib/session'
 import { useRoom } from './hooks/useRoom'
 import Home from './components/Home'
 import Lobby from './components/Lobby'
@@ -29,7 +31,66 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
 
-  const act = useMemo(() => (address ? actions(address, signTransaction) : null), [address])
+  // ---------------- llave de sesión: la wallet firma una sola vez
+  const session = useRef<Keypair | null>(null)
+  const [sessionOn, setSessionOn] = useState(false)
+
+  useEffect(() => {
+    session.current = null
+    setSessionOn(false)
+    if (!address) return
+    activeSession(address).then((kp) => {
+      session.current = kp
+      setSessionOn(!!kp)
+    })
+  }, [address])
+
+  const ensureSession = useCallback(async (): Promise<Keypair> => {
+    if (session.current) return session.current
+    const kp = await createSession(address!, signTransaction, setBusy)
+    session.current = kp
+    setSessionOn(true)
+    return kp
+  }, [address])
+
+  /**
+   * Todas las acciones pasan por la llave de sesión. Si todavía no hay
+   * sesión, se crea (una firma de wallet); si el contrato ya no la reconoce
+   * (venció), se crea otra y se reintenta una vez.
+   */
+  const act = useMemo<Actions | null>(() => {
+    if (!address) return null
+    const names = Object.keys(actions(address, signTransaction)) as (keyof Actions)[]
+    const wrapped = {} as Record<string, (...args: unknown[]) => Promise<unknown>>
+    for (const name of names) {
+      wrapped[name] = async (...args: unknown[]) => {
+        const call = async () => {
+          const kp = await ensureSession()
+          const fn = sessionActions(address, kp)[name] as (...a: unknown[]) => Promise<unknown>
+          return fn(...args)
+        }
+        try {
+          return await call()
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e)
+          if (!/NeedsMoreSignatures|requires signatures|Error\(Auth/i.test(msg)) throw e
+          session.current = null
+          forgetSession(address)
+          setSessionOn(false)
+          return call()
+        }
+      }
+    }
+    return wrapped as unknown as Actions
+  }, [address, ensureSession])
+
+  async function endSession() {
+    if (!address || !act) return
+    await run('Cerrando sesión de juego…', () => act.endSession())
+    forgetSession(address)
+    session.current = null
+    setSessionOn(false)
+  }
   // Sin wallet se puede observar una sala (solo lectura): los botones no aparecen.
   const viewer = useMemo(() => actions('', signTransaction), [])
 
@@ -78,6 +139,16 @@ export default function App() {
         <div className="wallet">
           {address ? (
             <>
+              {sessionOn ? (
+                <span className="session on" title="Las jugadas se firman solas con tu llave de sesión">
+                  🔑 Sesión activa
+                  <button className="btn btn-small btn-ghost" onClick={endSession}>Terminar</button>
+                </span>
+              ) : (
+                <span className="session" title="Firmas una vez con tu wallet y luego juegas sin ventanas">
+                  🔒 La sesión se activa con tu primera jugada
+                </span>
+              )}
               <span className="addr">{shortAddr(address)}</span>
               <button className="btn btn-small btn-ghost" onClick={async () => { await disconnectWallet(); setAddress(null) }}>
                 Salir
@@ -89,7 +160,7 @@ export default function App() {
         </div>
       </header>
 
-      {busy && <div className="toast busy">⏳ {busy} (firma en tu wallet)</div>}
+      {busy && <div className="toast busy">⏳ {busy}</div>}
       {error && (
         <div className="toast error" onClick={() => setError(null)}>
           ⚠️ {error}

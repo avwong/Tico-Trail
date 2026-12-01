@@ -191,3 +191,7 @@ footer { text-align: center; font-size: 9px; padding: 16px; color: var(--sea-dar
 .steps b { color: var(--sea-dark); }
 .steps ul { margin: 6px 0 0; padding-left: 16px; }
 .steps ul li { margin-bottom: 4px; }
+
+/* ---------------- sesión de juego */
+.session { font-size: 8px; display: flex; align-items: center; gap: 6px; color: var(--paper); }
+.session.on { background: #1b5e20; padding: 3px 6px; border: 2px solid var(--ink); color: #b9f6ca; }
