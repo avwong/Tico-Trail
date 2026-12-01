@@ -34,7 +34,7 @@ if (typeof window !== "undefined") {
 export const networks = {
   testnet: {
     networkPassphrase: "Test SDF Network ; September 2015",
-    contractId: "CABCPC2YTUKBEFGPMJID74HYR6GIMRC76W6XZXFBJ6SJQA4MSNSABBDZ",
+    contractId: "CCUQJRDEFAKK5ZHOSF43RBBA5RRK3BGLB6I7SR57TRK3AVNW3DUBGSL6",
   }
 } as const
 
@@ -135,10 +135,19 @@ tiles: Array<Tile>;
  * Constantes del juego que el frontend necesita conocer.
  */
 export interface Config {
+  /**
+ * Segundos extra que se suman al plazo de cada turno para que el
+ * frontend alcance a mostrar los anuncios de lo que pasó.
+ */
+announce_grace: u64;
   board_size: u32;
   duel_timeout: u64;
   max_players: u32;
   min_players: u32;
+  /**
+ * Duración de una llave de sesión, en ledgers.
+ */
+session_ledgers: u32;
   turn_timeout: u64;
 }
 
@@ -166,7 +175,20 @@ skip: u32;
 
 export type Status = {tag: "Lobby", values: void} | {tag: "Playing", values: void} | {tag: "ChoosingRival", values: void} | {tag: "Dueling", values: void} | {tag: "Finished", values: void};
 
-export type LogKind = {tag: "Start", values: void} | {tag: "Roll", values: void} | {tag: "Move", values: void} | {tag: "Special", values: void} | {tag: "Skip", values: void} | {tag: "DuelStart", values: void} | {tag: "DuelTie", values: void} | {tag: "DuelWin", values: void} | {tag: "Retreat", values: void} | {tag: "ExtraTurn", values: void} | {tag: "Win", values: void};
+export type LogKind = {tag: "Start", values: void} | {tag: "Roll", values: void} | {tag: "Move", values: void} | {tag: "Special", values: void} | {tag: "Skip", values: void} | {tag: "DuelStart", values: void} | {tag: "DuelTie", values: void} | {tag: "DuelWin", values: void} | {tag: "Retreat", values: void} | {tag: "ExtraTurn", values: void} | {tag: "Win", values: void} | {tag: "DuelMoves", values: void};
+
+
+/**
+ * Llave de sesión: una cuenta temporal que firma las acciones del juego en
+ * nombre del jugador, para no abrir la wallet en cada tirada.
+ */
+export interface Session {
+  /**
+ * Último ledger en que la sesión es válida.
+ */
+expires: u32;
+  key: string;
+}
 
 export type DuelKind = {tag: "Rps", values: void} | {tag: "Dice", values: void};
 
@@ -235,7 +257,8 @@ export const Errors = {
   23: {message:"InvalidBoard"},
   24: {message:"CreatorCannotLeave"},
   25: {message:"NotFinished"},
-  26: {message:"AlreadyRecorded"}
+  26: {message:"AlreadyRecorded"},
+  27: {message:"InvalidSession"}
 }
 
 export interface Client {
@@ -332,9 +355,21 @@ export interface Client {
   create_room: ({creator}: {creator: string}, options?: MethodOptions) => Promise<AssembledTransaction<Result<string>>>
 
   /**
+   * Construct and simulate a end_session transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Termina la sesión (la puede cerrar el jugador o la llave misma).
+   */
+  end_session: ({player}: {player: string}, options?: MethodOptions) => Promise<AssembledTransaction<null>>
+
+  /**
    * Construct and simulate a get_ranking transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
    */
   get_ranking: (options?: MethodOptions) => Promise<AssembledTransaction<Array<RankEntry>>>
+
+  /**
+   * Construct and simulate a get_session transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Sesión vigente del jugador: lista vacía si no tiene.
+   */
+  get_session: ({player}: {player: string}, options?: MethodOptions) => Promise<AssembledTransaction<Array<Session>>>
 
   /**
    * Construct and simulate a reveal_move transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -355,6 +390,14 @@ export interface Client {
    * Es una llamada aparte porque quién gana depende del azar (ver game::finish).
    */
   record_result: ({code}: {code: string}, options?: MethodOptions) => Promise<AssembledTransaction<Result<void>>>
+
+  /**
+   * Construct and simulate a start_session transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
+   * Registra una llave de sesión (firma la WALLET del jugador, una sola vez).
+   * Desde ahí las acciones del juego las puede firmar `session` durante
+   * ~1 día (SESSION_LEDGERS). Reemplaza cualquier sesión anterior.
+   */
+  start_session: ({player, session}: {player: string, session: string}, options?: MethodOptions) => Promise<AssembledTransaction<Result<Session>>>
 
   /**
    * Construct and simulate a create_practice transaction. Returns an `AssembledTransaction` object which will have a `result` field containing the result of the simulation. If this transaction changes contract state, you will need to call `signAndSend()` on the returned object.
@@ -398,27 +441,31 @@ export class Client extends ContractClient {
         "AAAAAAAAAD5FbCBjcmVhZG9yIGluaWNpYSBsYSBwYXJ0aWRhIGN1YW5kbyBoYXkgZW50cmUgMiB5IDQganVnYWRvcmVzLgAAAAAACnN0YXJ0X2dhbWUAAAAAAAIAAAAAAAAABGNvZGUAAAAQAAAAAAAAAAdjcmVhdG9yAAAAABMAAAABAAAD6QAAAAIAAAAD",
         "AAAAAAAAAIFQaWVkcmEsIHBhcGVsIG8gdGlqZXJhLCBmYXNlIDE6IG1hbmRhIHNoYTI1NihqdWdhZGEgfHwgc2FsKS4KanVnYWRhOiAxIHBpZWRyYSwgMiBwYXBlbCwgMyB0aWplcmEgKDEgYnl0ZSk7IHNhbDogMzIgYnl0ZXMgYWwgYXphci4AAAAAAAALY29tbWl0X21vdmUAAAAAAwAAAAAAAAAEY29kZQAAABAAAAAAAAAABnBsYXllcgAAAAAAEwAAAAAAAAAEaGFzaAAAA+4AAAAgAAAAAQAAA+kAAAACAAAAAw==",
         "AAAAAAAAADBDcmVhIHVuYSBzYWxhIHkgZGV2dWVsdmUgc3UgY8OzZGlnbyBkZSA0IGxldHJhcy4AAAALY3JlYXRlX3Jvb20AAAAAAQAAAAAAAAAHY3JlYXRvcgAAAAATAAAAAQAAA+kAAAAQAAAAAw==",
+        "AAAAAAAAAEFUZXJtaW5hIGxhIHNlc2nDs24gKGxhIHB1ZWRlIGNlcnJhciBlbCBqdWdhZG9yIG8gbGEgbGxhdmUgbWlzbWEpLgAAAAAAAAtlbmRfc2Vzc2lvbgAAAAABAAAAAAAAAAZwbGF5ZXIAAAAAABMAAAAA",
         "AAAAAAAAAAAAAAALZ2V0X3JhbmtpbmcAAAAAAAAAAAEAAAPqAAAH0AAAAAlSYW5rRW50cnkAAAA=",
+        "AAAAAAAAADZTZXNpw7NuIHZpZ2VudGUgZGVsIGp1Z2Fkb3I6IGxpc3RhIHZhY8OtYSBzaSBubyB0aWVuZS4AAAAAAAtnZXRfc2Vzc2lvbgAAAAABAAAAAAAAAAZwbGF5ZXIAAAAAABMAAAABAAAD6gAAB9AAAAAHU2Vzc2lvbgA=",
         "AAAAAAAAADRQaWVkcmEsIHBhcGVsIG8gdGlqZXJhLCBmYXNlIDI6IHJldmVsYSBqdWdhZGEgeSBzYWwuAAAAC3JldmVhbF9tb3ZlAAAAAAQAAAAAAAAABGNvZGUAAAAQAAAAAAAAAAZwbGF5ZXIAAAAAABMAAAAAAAAABmNob2ljZQAAAAAABAAAAAAAAAAEc2FsdAAAA+4AAAAgAAAAAQAAA+kAAAACAAAAAw==",
         "AAAAAAAAAEREZXNwdcOpcyBkZSBzYWNhciA2OiBlc2NvZ2UgYSBxdcOpIHJpdmFsIHJldGFyICjDrW5kaWNlIGVuIHBsYXllcnMpLgAAAAxjaG9vc2Vfcml2YWwAAAADAAAAAAAAAARjb2RlAAAAEAAAAAAAAAAGcGxheWVyAAAAAAATAAAAAAAAAAVyaXZhbAAAAAAAAAQAAAABAAAD6QAAAAIAAAAD",
         "AAAAAAAAAElDb3JyZSBhbCBkZXNwbGVnYXI6IGd1YXJkYSBlbCBhZG1pbiB5IGVsIHRhYmxlcm8gcG9yIGRlZmVjdG8gZW4gaW5zdGFuY2UuAAAAAAAADV9fY29uc3RydWN0b3IAAAAAAAABAAAAAAAAAAVhZG1pbgAAAAAAABMAAAAA",
         "AAAAAAAAANZQYXNhIGVsIHJlc3VsdGFkbyBkZSB1bmEgcGFydGlkYSB0ZXJtaW5hZGEgYWwgcGVyZmlsIChwZXJzaXN0ZW50KSBkZQpjYWRhIGp1Z2Fkb3IgeSBhbCByYW5raW5nLiBDdWFscXVpZXJhIHB1ZWRlIGxsYW1hcmxhLCB1bmEgc29sYSB2ZXouCkVzIHVuYSBsbGFtYWRhIGFwYXJ0ZSBwb3JxdWUgcXVpw6luIGdhbmEgZGVwZW5kZSBkZWwgYXphciAodmVyIGdhbWU6OmZpbmlzaCkuAAAAAAANcmVjb3JkX3Jlc3VsdAAAAAAAAAEAAAAAAAAABGNvZGUAAAAQAAAAAQAAA+kAAAACAAAAAw==",
+        "AAAAAAAAANBSZWdpc3RyYSB1bmEgbGxhdmUgZGUgc2VzacOzbiAoZmlybWEgbGEgV0FMTEVUIGRlbCBqdWdhZG9yLCB1bmEgc29sYSB2ZXopLgpEZXNkZSBhaMOtIGxhcyBhY2Npb25lcyBkZWwganVlZ28gbGFzIHB1ZWRlIGZpcm1hciBgc2Vzc2lvbmAgZHVyYW50ZQp+MSBkw61hIChTRVNTSU9OX0xFREdFUlMpLiBSZWVtcGxhemEgY3VhbHF1aWVyIHNlc2nDs24gYW50ZXJpb3IuAAAADXN0YXJ0X3Nlc3Npb24AAAAAAAACAAAAAAAAAAZwbGF5ZXIAAAAAABMAAAAAAAAAB3Nlc3Npb24AAAAAEwAAAAEAAAPpAAAH0AAAAAdTZXNzaW9uAAAAAAM=",
         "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",
-        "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",
+        "AAAAAQAAADZDb25zdGFudGVzIGRlbCBqdWVnbyBxdWUgZWwgZnJvbnRlbmQgbmVjZXNpdGEgY29ub2Nlci4AAAAAAAAAAAAGQ29uZmlnAAAAAAAHAAAAd1NlZ3VuZG9zIGV4dHJhIHF1ZSBzZSBzdW1hbiBhbCBwbGF6byBkZSBjYWRhIHR1cm5vIHBhcmEgcXVlIGVsCmZyb250ZW5kIGFsY2FuY2UgYSBtb3N0cmFyIGxvcyBhbnVuY2lvcyBkZSBsbyBxdWUgcGFzw7MuAAAAAA5hbm5vdW5jZV9ncmFjZQAAAAAABgAAAAAAAAAKYm9hcmRfc2l6ZQAAAAAABAAAAAAAAAAMZHVlbF90aW1lb3V0AAAABgAAAAAAAAALbWF4X3BsYXllcnMAAAAABAAAAAAAAAALbWluX3BsYXllcnMAAAAABAAAAC5EdXJhY2nDs24gZGUgdW5hIGxsYXZlIGRlIHNlc2nDs24sIGVuIGxlZGdlcnMuAAAAAAAPc2Vzc2lvbl9sZWRnZXJzAAAAAAQAAAAAAAAADHR1cm5fdGltZW91dAAAAAY=",
         "AAAAAQAAAAAAAAAAAAAABlBsYXllcgAAAAAABgAAAAAAAAAEYWRkcgAAABMAAAA8Uml2YWwgYXV0b23DoXRpY28gZGVsIG1vZG8gcHLDoWN0aWNhIChsbyBqdWVnYSBlbCBjb250cmF0bykuAAAAA2JvdAAAAAABAAAAH0R1ZWxvcyBnYW5hZG9zIGVuIGVzdGEgcGFydGlkYS4AAAAABWR1ZWxzAAAAAAAABAAAADxWZWNlcyBzZWd1aWRhcyBxdWUgc2UgbGUganVnw7MgYXV0b23DoXRpY28gcG9yIG5vIHJlc3BvbmRlci4AAAAGbWlzc2VkAAAAAAAEAAAAAAAAAANwb3MAAAAABAAAACRUdXJub3MgcXVlIGRlYmUgc2FsdGFyc2UgKHRvcm1lbnRhKS4AAAAEc2tpcAAAAAQ=",
         "AAAAAgAAAAAAAAAAAAAABlN0YXR1cwAAAAAABQAAAAAAAAAqRXNwZXJhbmRvIGp1Z2Fkb3JlczsgZWwgY3JlYWRvciBsYSBpbmljaWEuAAAAAAAFTG9iYnkAAAAAAAAAAAAAL0VzcGVyYW5kbyBxdWUgZWwganVnYWRvciBkZSB0dXJubyB0aXJlIGVsIGRhZG8uAAAAAAdQbGF5aW5nAAAAAAAAAAA0U2FsacOzIHVuIDY6IGVsIGp1Z2Fkb3IgZGUgdHVybm8gZGViZSBlc2NvZ2VyIHJpdmFsLgAAAA1DaG9vc2luZ1JpdmFsAAAAAAAAAAAAACZIYXkgdW4gZHVlbG8gZW4gY3Vyc28gKHZlciBSb29tLmR1ZWwpLgAAAAAAB0R1ZWxpbmcAAAAAAAAAABlBbGd1aWVuIGxsZWfDsyBhbCB0ZXNvcm8uAAAAAAAACEZpbmlzaGVk",
-        "AAAAAgAAAAAAAAAAAAAAB0xvZ0tpbmQAAAAACwAAAAAAAAAAAAAABVN0YXJ0AAAAAAAAAAAAADRhID0gdmFsb3IgZGVsIGRhZG8sIGIgPSAxIHNpIGZ1ZSB0aXJhZGEgYXV0b23DoXRpY2EuAAAABFJvbGwAAAAAAAAAIWEgPSBjYXNpbGxhIGZpbmFsIGRlbCBtb3ZpbWllbnRvLgAAAAAAAARNb3ZlAAAAAAAAAENhID0gY2FzaWxsYSBudWV2YSB0cmFzIGVsIGVmZWN0bywgYiA9IGNhc2lsbGEgZXNwZWNpYWwgZG9uZGUgY2F5w7MuAAAAAAdTcGVjaWFsAAAAAAAAAAAtRWwganVnYWRvciBwaWVyZGUgZXN0ZSB0dXJubyBwb3IgbGEgdG9ybWVudGEuAAAAAAAABFNraXAAAAAAAAAAL2EgPSByaXZhbCwgYiA9IDAgcGllZHJhLXBhcGVsLXRpamVyYSAvIDEgZGFkb3MuAAAAAAlEdWVsU3RhcnQAAAAAAAAAAAAAEGEgPSByb25kYSBudWV2YS4AAAAHRHVlbFRpZQAAAAAAAAAAKWEgPSBwZXJkZWRvciwgYiA9IGNhc2lsbGFzIHF1ZSByZXRyb2NlZGUuAAAAAAAAB0R1ZWxXaW4AAAAAAAAAABJhID0gY2FzaWxsYSBudWV2YS4AAAAAAAdSZXRyZWF0AAAAAAAAAAAAAAAACUV4dHJhVHVybgAAAAAAAAAAAAAAAAAAA1dpbgA=",
+        "AAAAAgAAAAAAAAAAAAAAB0xvZ0tpbmQAAAAADAAAAAAAAAAAAAAABVN0YXJ0AAAAAAAAAAAAADRhID0gdmFsb3IgZGVsIGRhZG8sIGIgPSAxIHNpIGZ1ZSB0aXJhZGEgYXV0b23DoXRpY2EuAAAABFJvbGwAAAAAAAAAIWEgPSBjYXNpbGxhIGZpbmFsIGRlbCBtb3ZpbWllbnRvLgAAAAAAAARNb3ZlAAAAAAAAAENhID0gY2FzaWxsYSBudWV2YSB0cmFzIGVsIGVmZWN0bywgYiA9IGNhc2lsbGEgZXNwZWNpYWwgZG9uZGUgY2F5w7MuAAAAAAdTcGVjaWFsAAAAAAAAAAAtRWwganVnYWRvciBwaWVyZGUgZXN0ZSB0dXJubyBwb3IgbGEgdG9ybWVudGEuAAAAAAAABFNraXAAAAAAAAAAL2EgPSByaXZhbCwgYiA9IDAgcGllZHJhLXBhcGVsLXRpamVyYSAvIDEgZGFkb3MuAAAAAAlEdWVsU3RhcnQAAAAAAAAAAAAAEGEgPSByb25kYSBudWV2YS4AAAAHRHVlbFRpZQAAAAAAAAAAKWEgPSBwZXJkZWRvciwgYiA9IGNhc2lsbGFzIHF1ZSByZXRyb2NlZGUuAAAAAAAAB0R1ZWxXaW4AAAAAAAAAABJhID0gY2FzaWxsYSBudWV2YS4AAAAAAAdSZXRyZWF0AAAAAAAAAAAAAAAACUV4dHJhVHVybgAAAAAAAAAAAAAAAAAAA1dpbgAAAAAAAAAAXkp1Z2FkYXMgZGVsIGR1ZWxvIGFudGVzIGRlbCByZXN1bHRhZG86IHBsYXllciA9IGEsIGEgPSBqdWdhZGEvZGFkbyBkZSBhLCBiID0ganVnYWRhL2RhZG8gZGUgYi4AAAAAAAlEdWVsTW92ZXMAAAA=",
+        "AAAAAQAAAIVMbGF2ZSBkZSBzZXNpw7NuOiB1bmEgY3VlbnRhIHRlbXBvcmFsIHF1ZSBmaXJtYSBsYXMgYWNjaW9uZXMgZGVsIGp1ZWdvIGVuCm5vbWJyZSBkZWwganVnYWRvciwgcGFyYSBubyBhYnJpciBsYSB3YWxsZXQgZW4gY2FkYSB0aXJhZGEuAAAAAAAAAAAAAAdTZXNzaW9uAAAAAAIAAAAsw5psdGltbyBsZWRnZXIgZW4gcXVlIGxhIHNlc2nDs24gZXMgdsOhbGlkYS4AAAAHZXhwaXJlcwAAAAAEAAAAAAAAAANrZXkAAAAAEw==",
         "AAAAAgAAAAAAAAAAAAAACER1ZWxLaW5kAAAAAgAAAAAAAAApUGllZHJhLCBwYXBlbCBvIHRpamVyYSBjb24gY29tbWl0LXJldmVhbC4AAAAAAAADUnBzAAAAAAAAAAA3Q2FkYSB1bm8gdGlyYSB1biBkYWRvLCBnYW5hIGVsIG1heW9yOyBlbXBhdGUgc2UgcmVwaXRlLgAAAAAERGljZQ==",
         "AAAAAQAAAAAAAAAAAAAACExvZ0VudHJ5AAAABQAAAAAAAAABYQAAAAAAAAQAAAAAAAAAAWIAAAAAAAAEAAAAAAAAAARraW5kAAAH0AAAAAdMb2dLaW5kAAAAAAAAAAAGcGxheWVyAAAAAAAEAAAAAAAAAANzZXEAAAAABA==",
         "AAAAAgAAAAAAAAAAAAAACUR1ZWxQaGFzZQAAAAAAAAMAAAAAAAAAOlBpZWRyYS9wYXBlbC90aWplcmE6IGNhZGEgdW5vIG1hbmRhIHNoYTI1NihqdWdhZGEgfHwgc2FsKS4AAAAAAAZDb21taXQAAAAAAAAAAAAyUGllZHJhL3BhcGVsL3RpamVyYTogY2FkYSB1bm8gcmV2ZWxhIGp1Z2FkYSB5IHNhbC4AAAAAAAZSZXZlYWwAAAAAAAAAAAAeRHVlbG8gZGUgZGFkb3M6IGNhZGEgdW5vIHRpcmEuAAAAAAAEUm9sbA==",
         "AAAAAQAAAAAAAAAAAAAACVJhbmtFbnRyeQAAAAAAAAMAAAAAAAAABnBsYXllcgAAAAAAEwAAAAAAAAAJdHJlYXN1cmVzAAAAAAAABAAAAAAAAAAEd2lucwAAAAQ=",
         "AAAAAgAAAAAAAAAAAAAACkR1ZWxSZWFzb24AAAAAAAIAAAAAAAAALVNhbGnDsyA2IGVuIGVsIGRhZG86IGVsIHBlcmRlZG9yIHJldHJvY2VkZSA1LgAAAAAAAANTaXgAAAAAAAAAADZDYXnDsyBlbiB1bmEgY2FzaWxsYSBvY3VwYWRhOiBlbCBwZXJkZWRvciByZXRyb2NlZGUgMy4AAAAAAAlDb2xsaXNpb24AAAA=",
         "AAAAAQAAAAAAAAAAAAAAC1BsYXllclN0YXRzAAAAAAUAAAAAAAAACWR1ZWxzX3dvbgAAAAAAAAQAAAAAAAAABWdhbWVzAAAAAAAABAAAAAAAAAALbGFzdF9wbGF5ZWQAAAAABgAAAC9WZWNlcyBxdWUgbGxlZ8OzIGFsIHRlc29ybyAoaW5jbHV5ZSBwcsOhY3RpY2EpLgAAAAAJdHJlYXN1cmVzAAAAAAAABAAAAEFWaWN0b3JpYXMgZW4gcGFydGlkYXMgbXVsdGlqdWdhZG9yIChsYXMgZGUgcHLDoWN0aWNhIG5vIGN1ZW50YW4pLgAAAAAAAAR3aW5zAAAABA==",
-        "AAAABAAAAG9FcnJvcmVzIGRlbCBjb250cmF0by4gRWwgbsO6bWVybyBlcyBsbyBxdWUgdmUgZWwgZnJvbnRlbmQKKEVycm9yKENvbnRyYWN0LCAjbikpLCBwb3IgZXNvIG5vIHNlIGRlYmVuIHJlb3JkZW5hci4AAAAAAAAAAAVFcnJvcgAAAAAAABoAAAAAAAAADFJvb21Ob3RGb3VuZAAAAAEAAAAAAAAACFJvb21GdWxsAAAAAgAAAAAAAAANQWxyZWFkeUpvaW5lZAAAAAAAAAMAAAAAAAAACk5vdEluTG9iYnkAAAAAAAQAAAAAAAAACk5vdENyZWF0b3IAAAAAAAUAAAAAAAAAEE5vdEVub3VnaFBsYXllcnMAAAAGAAAAAAAAAApOb3RQbGF5aW5nAAAAAAAHAAAAAAAAAAtOb3RZb3VyVHVybgAAAAAIAAAAAAAAAApOb3RBUGxheWVyAAAAAAAJAAAAAAAAAAhUb29FYXJseQAAAAoAAAAAAAAADEludmFsaWRSaXZhbAAAAAsAAAAAAAAABk5vRHVlbAAAAAAADAAAAAAAAAAJTm90SW5EdWVsAAAAAAAADQAAAAAAAAAKV3JvbmdQaGFzZQAAAAAADgAAAAAAAAAQQWxyZWFkeUNvbW1pdHRlZAAAAA8AAAAAAAAAD0FscmVhZHlSZXZlYWxlZAAAAAAQAAAAAAAAAAlCYWRSZXZlYWwAAAAAAAARAAAAAAAAAA1JbnZhbGlkQ2hvaWNlAAAAAAAAEgAAAAAAAAANQWxyZWFkeVJvbGxlZAAAAAAAABMAAAAAAAAADUNvZGVHZW5GYWlsZWQAAAAAAAAUAAAAAAAAAAtJbnZhbGlkQ29kZQAAAAAVAAAAAAAAAAhOb3RBZG1pbgAAABYAAAAAAAAADEludmFsaWRCb2FyZAAAABcAAAAAAAAAEkNyZWF0b3JDYW5ub3RMZWF2ZQAAAAAAGAAAAAAAAAALTm90RmluaXNoZWQAAAAAGQAAAAAAAAAPQWxyZWFkeVJlY29yZGVkAAAAABo=" ]),
+        "AAAABAAAAG9FcnJvcmVzIGRlbCBjb250cmF0by4gRWwgbsO6bWVybyBlcyBsbyBxdWUgdmUgZWwgZnJvbnRlbmQKKEVycm9yKENvbnRyYWN0LCAjbikpLCBwb3IgZXNvIG5vIHNlIGRlYmVuIHJlb3JkZW5hci4AAAAAAAAAAAVFcnJvcgAAAAAAABsAAAAAAAAADFJvb21Ob3RGb3VuZAAAAAEAAAAAAAAACFJvb21GdWxsAAAAAgAAAAAAAAANQWxyZWFkeUpvaW5lZAAAAAAAAAMAAAAAAAAACk5vdEluTG9iYnkAAAAAAAQAAAAAAAAACk5vdENyZWF0b3IAAAAAAAUAAAAAAAAAEE5vdEVub3VnaFBsYXllcnMAAAAGAAAAAAAAAApOb3RQbGF5aW5nAAAAAAAHAAAAAAAAAAtOb3RZb3VyVHVybgAAAAAIAAAAAAAAAApOb3RBUGxheWVyAAAAAAAJAAAAAAAAAAhUb29FYXJseQAAAAoAAAAAAAAADEludmFsaWRSaXZhbAAAAAsAAAAAAAAABk5vRHVlbAAAAAAADAAAAAAAAAAJTm90SW5EdWVsAAAAAAAADQAAAAAAAAAKV3JvbmdQaGFzZQAAAAAADgAAAAAAAAAQQWxyZWFkeUNvbW1pdHRlZAAAAA8AAAAAAAAAD0FscmVhZHlSZXZlYWxlZAAAAAAQAAAAAAAAAAlCYWRSZXZlYWwAAAAAAAARAAAAAAAAAA1JbnZhbGlkQ2hvaWNlAAAAAAAAEgAAAAAAAAANQWxyZWFkeVJvbGxlZAAAAAAAABMAAAAAAAAADUNvZGVHZW5GYWlsZWQAAAAAAAAUAAAAAAAAAAtJbnZhbGlkQ29kZQAAAAAVAAAAAAAAAAhOb3RBZG1pbgAAABYAAAAAAAAADEludmFsaWRCb2FyZAAAABcAAAAAAAAAEkNyZWF0b3JDYW5ub3RMZWF2ZQAAAAAAGAAAAAAAAAALTm90RmluaXNoZWQAAAAAGQAAAAAAAAAPQWxyZWFkeVJlY29yZGVkAAAAABoAAAAAAAAADkludmFsaWRTZXNzaW9uAAAAAAAb" ]),
       options
     )
   }
@@ -438,10 +485,13 @@ export class Client extends ContractClient {
         start_game: this.txFromJSON<Result<void>>,
         commit_move: this.txFromJSON<Result<void>>,
         create_room: this.txFromJSON<Result<string>>,
+        end_session: this.txFromJSON<null>,
         get_ranking: this.txFromJSON<Array<RankEntry>>,
+        get_session: this.txFromJSON<Array<Session>>,
         reveal_move: this.txFromJSON<Result<void>>,
         choose_rival: this.txFromJSON<Result<void>>,
         record_result: this.txFromJSON<Result<void>>,
+        start_session: this.txFromJSON<Result<Session>>,
         create_practice: this.txFromJSON<Result<string>>
   }
 }
