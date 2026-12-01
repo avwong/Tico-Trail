@@ -4,7 +4,7 @@ Juego de tablero **online para 2 a 4 jugadores**, ambientado en Costa Rica, con 
 **contrato inteligente Soroban en Stellar Testnet** y un frontend en **pixel art de 16 bits**.
 ¡Llegá primero al tesoro!
 
-- **Contrato en Testnet:** [`CABCPC2YTUKBEFGPMJID74HYR6GIMRC76W6XZXFBJ6SJQA4MSNSABBDZ`](https://stellar.expert/explorer/testnet/contract/CABCPC2YTUKBEFGPMJID74HYR6GIMRC76W6XZXFBJ6SJQA4MSNSABBDZ)
+- **Contrato en Testnet:** [`CCUQJRDEFAKK5ZHOSF43RBBA5RRK3BGLB6I7SR57TRK3AVNW3DUBGSL6`](https://stellar.expert/explorer/testnet/contract/CCUQJRDEFAKK5ZHOSF43RBBA5RRK3BGLB6I7SR57TRK3AVNW3DUBGSL6)
 - **Frontend (Vercel):** _pendiente: ver [Despliegue del frontend](#despliegue-del-frontend-en-vercel)_
 - **Tecnologías:** Rust + `soroban-sdk 28.0.0`, Stellar CLI, React + Vite + TypeScript, `@stellar/stellar-sdk`,
   Stellar Wallets Kit, bindings generados con `stellar contract bindings typescript`.
@@ -19,6 +19,8 @@ cada 2,5 s directamente del RPC de Testnet.
 1. **Conecta tu wallet.** Usa Freighter/Varial (u otra wallet de Stellar) puesta en la red **Testnet**,
    no en Mainnet. Tu cuenta necesita XLM de prueba, que son gratis: si no tienes, la página te ofrece
    fondearla con Friendbot o con el [faucet de Testnet](https://lab.stellar.org/account/fund?$=network$id=testnet).
+   Con tu primera jugada la wallet te pide **una sola firma** para activar tu *sesión de juego*; después
+   juegas sin ventanas de la wallet (ver [Sesión de juego](#sesión-de-juego-firmar-una-sola-vez)).
 2. **Escoge cómo jugar.**
    - **Crear sala:** recibes un código de 4 letras para compartir con tus amigos.
    - **Unirse:** escribe el código que te pasaron y entra a esa sala.
@@ -68,6 +70,45 @@ comprometida.
 
 ---
 
+## Sesión de juego: firmar una sola vez
+
+Firmar con la wallet cada tirada rompía el ritmo del juego, así que el contrato acepta **llaves de sesión**:
+
+1. El navegador crea una cuenta temporal (la *llave de sesión*), la guarda en `localStorage` y la fondea
+   con Friendbot, porque es la que paga las comisiones de sus transacciones.
+2. La **wallet firma una sola vez** `start_session(jugador, llave)`.
+3. Desde ahí, cada acción del juego (`create_room`, `join_room`, `start_game`, `roll`, `choose_rival`,
+   `auto_roll`, `commit_move`, `reveal_move`, `duel_roll`…) la firma la llave. En el contrato todas pasan
+   por `authorize(jugador)`: si el jugador tiene una sesión vigente, se exige la firma de **esa** llave;
+   si no, la del jugador mismo (jugar firmando con la wallet sigue funcionando).
+4. La llave **solo** sirve para las acciones del juego de ese jugador. `start_session` siempre exige la
+   firma de la wallet, así que la llave no puede registrar otra sesión.
+5. La sesión se guarda en **temporary storage** (`Session(jugador)`) y dura ~1 día (`SESSION_LEDGERS`).
+   Si se juega cuando le quedan menos de 12 h, se renueva por otro día. Cuando vence, la entrada
+   desaparece sola y la app vuelve a pedir la firma de la wallet. En la parte de arriba se ve
+   "🔑 Sesión activa" y un botón para terminarla (`end_session`).
+
+Limitación: la llave vive en el navegador sin cifrar. Es aceptable en Testnet porque solo puede jugar por
+ti, no mover fondos de tu wallet; en Mainnet convendría cifrarla o usar *smart wallets*.
+
+## Anuncios y ritmo del Mono Congo
+
+El contrato juega al Mono Congo **en la misma transacción** que tu tirada, así que el resultado llega de
+golpe. El frontend arma **escenas** con la bitácora de la sala (`src/lib/announce.ts`,
+`src/hooks/useReplay.ts`) y las muestra de a una, **3 segundos cada una**: lo que hiciste, "Turno de
+Mono Congo…" y lo que hizo el Mono. El tablero muestra las posiciones de cada momento y no puedes actuar
+hasta que termine la cola. Funciona igual con los demás jugadores en multijugador.
+
+- Cada evento tiene un `seq` consecutivo: con el polling de 2,5 s solo se encolan los eventos con `seq`
+  mayor al último visto, así que no se repiten ni se saltan anuncios. Si se perdieron eventos, salta al
+  estado actual.
+- La bitácora incluye las casillas de cada paso y las jugadas del duelo (`DuelMoves`), para reconstruir
+  el tablero en cada escena.
+- Para que los anuncios no te coman el tiempo, el contrato suma `ANNOUNCE_GRACE_SECS = 9` (3 escenas de
+  3 s) al plazo de cada turno: tus 15 s empiezan a correr, en la práctica, cuando terminan los anuncios.
+
+---
+
 ## TTL: cómo y por qué
 
 En Soroban cada entrada de storage tiene un **TTL** medido en ledgers (1 ledger ≈ 5 s, así que
@@ -83,6 +124,7 @@ llamada**, solo cuando la entrada se está quedando sin vida. Todas las cifras s
 |---|---|---|---|---|
 | Sala / partida | `Room(código)` | **temporary** | 12 h → **1 día** (`ROOM_TTL_*`) | Una partida dura minutos. Se extiende en **cada acción** (`save_room`), así que una partida activa nunca expira; si la abandonan, **desaparece sola en 12-24 h** sin que nadie pague por guardarla para siempre y el código queda libre. |
 | Perfil y estadísticas (partidas, victorias, tesoros, duelos ganados) | `Stats(dirección)` | **persistent** | 7 días → **30 días** (`STATS_TTL_*`) | Es el historial del jugador y no debe perderse. Se extiende al crear/unirse a una sala, al iniciar la partida y al registrar el resultado. Si alguien deja de jugar >30 días se archiva (no se pierde: se puede restaurar). |
+| Llave de sesión | `Session(dirección)` | **temporary** | 12 h → **1 día** (`SESSION_LEDGERS`, `SESSION_TTL_THRESHOLD`) | Una sesión es un permiso temporal: debe morir sola. Su TTL es igual a su duración; si se sigue jugando se renueva, y si no, la entrada desaparece y hay que volver a firmar con la wallet. |
 | Ranking (top 10 por victorias) | `Ranking` | **persistent** | 7 días → **30 días** | Igual que el perfil; se extiende cada vez que cambia. |
 | Admin, tablero, contador de salas | `Admin`, `Board`, `RoomCounter` | **instance** | 7 días → **30 días** (`INSTANCE_TTL_*`) | Configuración compartida que vive con el contrato. `bump_instance` se llama en toda función que escribe, así que mientras el juego se use, el contrato y su configuración siguen vivos. También hay `extend_ttl()` pública para extenderla sin jugar. |
 
@@ -123,12 +165,12 @@ El dado, el tipo de duelo, el rival automático y las jugadas del bot usan `env.
 contracts/tico-trail/src/
   lib.rs      funciones públicas del contrato
   types.rs    Room, Player, Duel, Board, Tile, PlayerStats, RankEntry, DataKey…
-  errors.rs   errores numerados (#1…#26)
+  errors.rs   errores numerados (#1…#27)
   storage.rs  acceso a storage y constantes de TTL
   board.rs    tablero por defecto (31 casillas)
   game.rs     dado, movimiento, casillas especiales, turnos, fin y ranking
   duel.rs     duelos (commit-reveal y dados) y plazos
-  test.rs     46 pruebas
+  test.rs     54 pruebas
 frontend/
   packages/tico_trail/  bindings TypeScript generados
   src/lib/stellar.ts    lecturas, envío con margen de recursos, commit-reveal
@@ -150,6 +192,8 @@ frontend/
 | `auto_roll(código, caller)` | **cualquier jugador** | Tras vencer el plazo: tira por el ausente, escoge rival al azar o resuelve el duelo. |
 | `commit_move` / `reveal_move` / `duel_roll` | duelistas | Fases del duelo. |
 | `record_result(código)` | cualquiera, 1 vez | Pasa el resultado a perfiles y ranking. |
+| `start_session(player, session)` | wallet del jugador | Registra la llave de sesión (~1 día). |
+| `end_session(player)` / `get_session(player)` | jugador o llave / lectura | Termina / consulta la sesión. |
 | `get_room`, `get_board`, `get_stats`, `get_ranking`, `get_config`, `hash_move` | lectura | |
 | `set_board(admin, board)` / `extend_ttl()` | admin / cualquiera | Configuración. |
 
@@ -162,7 +206,7 @@ Requisitos: Rust (target `wasm32v1-none`), Stellar CLI, Node 20+.
 ### Contrato
 
 ```bash
-cargo test                      # 46 pruebas
+cargo test                      # 54 pruebas
 stellar contract build          # genera target/wasm32v1-none/release/tico_trail.wasm
 ```
 
@@ -195,7 +239,8 @@ npm run dev        # http://localhost:5173
 npm run build
 ```
 
-Prueba de humo contra Testnet con la misma capa que usa la interfaz (juega una práctica completa):
+Prueba de humo contra Testnet con la misma capa que usa la interfaz: registra una llave de sesión con
+**una** firma de la "wallet" y juega una práctica completa firmando solo con la llave:
 
 ```bash
 cd frontend
@@ -214,13 +259,15 @@ Sin wallet también se puede **observar** una sala: `http://localhost:5173/#/sal
 
 ## Pruebas
 
-`cargo test` corre 46 pruebas en [`test.rs`](contracts/tico-trail/src/test.rs): creación y unión de
+`cargo test` corre 54 pruebas en [`test.rs`](contracts/tico-trail/src/test.rs): creación y unión de
 salas (código de 4 letras, máximo 4, sin repetir, inicio solo por el creador), firma requerida, turnos,
 `auto_roll` solo después del plazo y por cualquier jugador, cada casilla especial y que no se encadenen,
 llegar o pasarse del tesoro, choques y retrocesos (nunca < 0, máximo 2 por casilla, sin duelo extra),
 duelo por 6 con y sin elección de rival, piedra-papel-tijera (commit-reveal, empate, hash incorrecto,
 no comprometerse / no revelar a tiempo), duelo de dados (empates, plazo), partidas completas de 4
-jugadores y de práctica, ranking, `record_result` una sola vez y TTL de los tres tipos de storage.
+jugadores y de práctica, ranking, `record_result` una sola vez, TTL de los tres tipos de storage y llaves
+de sesión (firma la llave y no la wallet, sesión vencida vuelve a pedir la wallet, una llave ajena es
+rechazada, la llave no puede registrar otra sesión, renovación con actividad).
 
 ## Limitaciones conocidas
 
