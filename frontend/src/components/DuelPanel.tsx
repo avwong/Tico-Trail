@@ -1,7 +1,7 @@
 // Panel del duelo: piedra-papel-tijera con commit-reveal o duelo de dados.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Buffer } from 'buffer'
-import { commitment, newSalt, type Actions, type Room } from '../lib/stellar'
+import { commitment, newSalt, type Actions, type Duel, type Room } from '../lib/stellar'
 import { RPS, RPS_ICONS, loadSecret, myIndex, playerName, saveSecret } from '../lib/game'
 import { useCountdown } from '../hooks/useRoom'
 import Dice from './Dice'
@@ -13,11 +13,14 @@ type Props = {
   run: <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>
 }
 
-export default function DuelPanel({ room, me, act, run }: Props) {
-  const d = room.duel[0]
-  const left = useCountdown(d?.deadline)
+export default function DuelPanel(props: Props) {
+  const d = props.room.duel[0]
+  return d ? <DuelInner {...props} d={d} /> : null
+}
+
+function DuelInner({ room, me, act, run, d }: Props & { d: Duel }) {
+  const left = useCountdown(d.deadline)
   const [picked, setPicked] = useState<number | null>(null)
-  if (!d) return null
 
   const idx = myIndex(room, me)
   const side = idx === d.a ? 'a' : idx === d.b ? 'b' : null
@@ -44,6 +47,18 @@ export default function DuelPanel({ room, me, act, run }: Props) {
   }
 
   const secret = side ? loadSecret(room.code, me, d.round) : null
+
+  // Revelar es automático: apenas los dos se comprometieron, el navegador
+  // manda tu jugada y tu sal (con la llave de sesión no abre la wallet).
+  const revealed = useRef('')
+  const revealKey = `${room.code}:${d.round}`
+  useEffect(() => {
+    if (!side || !rps || phase !== 'Reveal' || myMove || !secret) return
+    if (revealed.current === revealKey) return
+    revealed.current = revealKey
+    reveal()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [side, rps, phase, myMove, revealKey])
 
   return (
     <div className="panel duel">
@@ -87,9 +102,14 @@ export default function DuelPanel({ room, me, act, run }: Props) {
       )}
       {side && rps && phase === 'Reveal' && !myMove && (
         secret ? (
-          <button className="btn btn-big" onClick={reveal}>
-            Revelar {RPS_ICONS[secret.choice]} {RPS[secret.choice]}
-          </button>
+          <>
+            <p className="muted">
+              Revelando tu {RPS_ICONS[secret.choice]} {RPS[secret.choice]} automáticamente…
+            </p>
+            <button className="btn btn-small btn-ghost" onClick={reveal}>
+              ¿No avanza? Revelar de nuevo
+            </button>
+          </>
         ) : (
           <p className="warn">No encontramos tu jugada en este navegador: si no revelas, pierdes el duelo.</p>
         )
