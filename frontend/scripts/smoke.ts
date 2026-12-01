@@ -1,18 +1,29 @@
 // Prueba de humo contra Testnet: juega una partida de práctica completa con
-// una cuenta local, usando la misma capa (src/lib/stellar.ts) que el frontend.
+// la misma capa que usa el frontend. La "wallet" (SECRET) firma UNA sola vez
+// para registrar la llave de sesión; todo lo demás lo firma la llave.
 // Uso: SECRET=S... npx tsx --tsconfig tsconfig.app.json scripts/smoke.ts
 import { Keypair, contract } from 'tico_trail'
-import { actions, getRoom, commitment, newSalt, NETWORK_PASSPHRASE } from '../src/lib/stellar.ts'
+import { getRoom, commitment, newSalt, NETWORK_PASSPHRASE, accountExists, fundWithFriendbot, startSessionTx, getSessionKey } from '../src/lib/stellar.ts'
+import { sessionActions } from '../src/lib/session.ts'
 
-const kp = Keypair.fromSecret(process.env.SECRET!)
-const { signTransaction } = contract.basicNodeSigner(kp, NETWORK_PASSPHRASE)
-const me = kp.publicKey()
-const a = actions(me, signTransaction as never)
+const wallet = Keypair.fromSecret(process.env.SECRET!)
+let walletSignatures = 0
+const walletSign = (async (xdr: string, opts?: { networkPassphrase?: string }) => {
+  walletSignatures++
+  return contract.basicNodeSigner(wallet, NETWORK_PASSPHRASE).signTransaction(xdr, opts)
+}) as never
+const me = wallet.publicKey()
+
+const key = Keypair.random()
+if (!(await accountExists(key.publicKey()))) await fundWithFriendbot(key.publicKey())
+await startSessionTx(me, key.publicKey(), walletSign)
+console.log('sesión registrada:', (await getSessionKey(me)) === key.publicKey())
+
+const a = sessionActions(me, key)
 const salt = newSalt()
-
 const code = await a.createPractice()
 console.log('sala', code)
-for (let i = 0; i < 120; i++) {
+for (let i = 0; i < 150; i++) {
   const r = (await getRoom(code))!
   const st = r.status.tag
   console.log(i, st, r.players.map((p) => p.pos).join(','))
@@ -24,11 +35,11 @@ for (let i = 0; i < 120; i++) {
   if (st === 'Playing') console.log('  dado', await a.roll(code))
   else if (st === 'Dueling') {
     const d = r.duel[0]
-    const mine = d.a === 0 ? 'a' : 'b'
     const phase = d.phase.tag
     if (phase === 'Roll') await a.duelRoll(code)
     else if (phase === 'Commit') await a.commitMove(code, await commitment(1, salt))
     else await a.revealMove(code, 1, Buffer.from(salt))
-    console.log('  duelo', d.kind.tag, phase, mine)
+    console.log('  duelo', d.kind.tag, phase)
   }
 }
+console.log('firmas de la wallet en toda la partida:', walletSignatures)
