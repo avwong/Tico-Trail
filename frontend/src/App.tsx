@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { actions, friendlyError, getBoard, CONTRACT_ID, type Tile } from './lib/stellar'
+import { actions, friendlyError, fundWithFriendbot, getBoard, CONTRACT_ID, NO_ACCOUNT, type Tile } from './lib/stellar'
 import { connectWallet, disconnectWallet, restoreWallet, signTransaction } from './lib/wallet'
 import { shortAddr } from './lib/game'
 import { useRoom } from './hooks/useRoom'
@@ -92,6 +92,18 @@ export default function App() {
       {error && (
         <div className="toast error" onClick={() => setError(null)}>
           ⚠️ {error}
+          {error === NO_ACCOUNT && address && (
+            <button
+              className="btn btn-small btn-green"
+              style={{ marginLeft: 10 }}
+              onClick={(e) => {
+                e.stopPropagation()
+                run('Pidiendo XLM de prueba a Friendbot…', () => fundWithFriendbot(address))
+              }}
+            >
+              Fondear con Friendbot
+            </button>
+          )}
         </div>
       )}
 

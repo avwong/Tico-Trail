@@ -63,12 +63,25 @@ const ERRORS: Record<number, string> = {
   26: 'El resultado ya se registró.',
 }
 
+/** La cuenta no existe en Testnet hasta que recibe XLM (Friendbot). */
+export const NO_ACCOUNT = 'Tu cuenta todavía no existe en Testnet: necesita XLM de prueba.'
+
+/** Pide 10 000 XLM de prueba a Friendbot para crear/fondear la cuenta en Testnet. */
+export async function fundWithFriendbot(address: string): Promise<void> {
+  const res = await fetch(`https://friendbot.stellar.org/?addr=${encodeURIComponent(address)}`)
+  // Si ya tenía fondos, Friendbot responde error pero la cuenta igual sirve.
+  if (!res.ok && !/already funded|createAccountAlreadyExist/i.test(await res.text())) {
+    throw new Error('Friendbot no pudo fondear la cuenta, intenta de nuevo.')
+  }
+}
+
 export function friendlyError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e)
   const m = msg.match(/Error\(Contract, #(\d+)\)/)
   if (m) return ERRORS[Number(m[1])] ?? `Error del contrato #${m[1]}`
   if (/rejected|declined|denied|cancel/i.test(msg)) return 'Firma cancelada en la wallet.'
   if (/txBadSeq/i.test(msg)) return 'Secuencia de cuenta desactualizada, intenta de nuevo.'
+  if (/account not found/i.test(msg)) return NO_ACCOUNT
   return msg.length > 180 ? msg.slice(0, 180) + '…' : msg
 }
 
