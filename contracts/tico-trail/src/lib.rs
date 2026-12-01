@@ -51,6 +51,27 @@ fn index_of(room: &Room, addr: &Address) -> Result<u32, Error> {
     Err(Error::NotAPlayer)
 }
 
+/// Autoriza una acción del juego hecha "por" `player`.
+///
+/// Si el jugador tiene una llave de sesión vigente, la acción la firma esa
+/// llave (sin abrir la wallet); si no, la firma el jugador mismo. La llave de
+/// sesión solo sirve para las funciones del juego que pasan por aquí: no
+/// puede registrar otra sesión ni cambiar el tablero.
+/// Cada uso extiende la sesión (y su TTL) mientras el jugador siga activo.
+fn authorize(env: &Env, player: &Address) {
+    match storage::load_session(env, player) {
+        Some(mut s) if env.ledger().sequence() <= s.expires => {
+            s.key.require_auth();
+            let seq = env.ledger().sequence();
+            if s.expires - seq < storage::SESSION_TTL_THRESHOLD {
+                s.expires = seq + storage::SESSION_LEDGERS;
+                storage::save_session(env, player, &s);
+            }
+        }
+        _ => player.require_auth(),
+    }
+}
+
 /// El jugador respondió a tiempo: se le reinicia el contador de ausencias.
 fn responded(room: &mut Room, idx: u32) {
     let mut p = player(room, idx);
@@ -138,7 +159,7 @@ fn new_room(env: &Env, code: String, creator: Address, practice: bool) -> Room {
 fn begin(env: &Env, room: &mut Room) {
     room.status = Status::Playing;
     room.turn = 0;
-    room.deadline = now(env) + game::TURN_TIMEOUT_SECS;
+    room.deadline = now(env) + game::TURN_TIMEOUT_SECS + game::ANNOUNCE_GRACE_SECS;
     push_log(room, LogKind::Start, 0, room.players.len(), 0);
     for i in 0..room.players.len() {
         storage::touch_stats(env, &player(room, i).addr);
@@ -158,7 +179,7 @@ impl TicoTrail {
 
     /// Crea una sala y devuelve su código de 4 letras.
     pub fn create_room(env: Env, creator: Address) -> Result<String, Error> {
-        creator.require_auth();
+        authorize(&env, &creator);
         let code = new_code(&env)?;
         let mut room = new_room(&env, code.clone(), creator.clone(), false);
         storage::touch_stats(&env, &creator);
@@ -168,7 +189,7 @@ impl TicoTrail {
 
     /// Se une a una sala en espera (máximo 4 jugadores).
     pub fn join_room(env: Env, code: String, player: Address) -> Result<(), Error> {
-        player.require_auth();
+        authorize(&env, &player);
         let mut room = load(&env, &code)?;
         if room.status != Status::Lobby || room.practice {
             return Err(Error::NotInLobby);
@@ -187,7 +208,7 @@ impl TicoTrail {
 
     /// Sale de una sala que todavía no empezó (el creador no puede salir).
     pub fn leave_room(env: Env, code: String, player: Address) -> Result<(), Error> {
-        player.require_auth();
+        authorize(&env, &player);
         let mut room = load(&env, &code)?;
         if room.status != Status::Lobby {
             return Err(Error::NotInLobby);
@@ -203,7 +224,7 @@ impl TicoTrail {
 
     /// El creador inicia la partida cuando hay entre 2 y 4 jugadores.
     pub fn start_game(env: Env, code: String, creator: Address) -> Result<(), Error> {
-        creator.require_auth();
+        authorize(&env, &creator);
         let mut room = load(&env, &code)?;
         if room.creator != creator {
             return Err(Error::NotCreator);
@@ -222,7 +243,7 @@ impl TicoTrail {
     /// Modo práctica: crea una sala de 1 humano contra el rival automático
     /// (el contrato juega sus turnos en la misma transacción). Empieza ya.
     pub fn create_practice(env: Env, player: Address) -> Result<String, Error> {
-        player.require_auth();
+        authorize(&env, &player);
         let code = new_code(&env)?;
         let mut room = new_room(&env, code.clone(), player.clone(), true);
         room.players
@@ -236,7 +257,7 @@ impl TicoTrail {
 
     /// Tira el dado (solo el jugador de turno).
     pub fn roll(env: Env, code: String, player: Address) -> Result<u32, Error> {
-        player.require_auth();
+        authorize(&env, &player);
         let mut room = load(&env, &code)?;
         if room.status != Status::Playing {
             return Err(Error::NotPlaying);
@@ -255,7 +276,7 @@ impl TicoTrail {
 
     /// Después de sacar 6: escoge a qué rival retar (índice en players).
     pub fn choose_rival(env: Env, code: String, player: Address, rival: u32) -> Result<(), Error> {
-        player.require_auth();
+        authorize(&env, &player);
         let mut room = load(&env, &code)?;
         if room.status != Status::ChoosingRival {
             return Err(Error::WrongPhase);
@@ -280,7 +301,7 @@ impl TicoTrail {
     ///  - Esperando rival: escoge uno al azar.
     ///  - Duelo: resuelve contra quien no respondió.
     pub fn auto_roll(env: Env, code: String, caller: Address) -> Result<(), Error> {
-        caller.require_auth();
+        authorize(&env, &caller);
         let mut room = load(&env, &code)?;
         index_of(&room, &caller)?;
         let board = storage::get_board(&env);
@@ -313,7 +334,7 @@ impl TicoTrail {
     /// Piedra, papel o tijera, fase 1: manda sha256(jugada || sal).
     /// jugada: 1 piedra, 2 papel, 3 tijera (1 byte); sal: 32 bytes al azar.
     pub fn commit_move(env: Env, code: String, player: Address, hash: BytesN<32>) -> Result<(), Error> {
-        player.require_auth();
+        authorize(&env, &player);
         let mut room = load(&env, &code)?;
         let idx = index_of(&room, &player)?;
         duel::commit(&env, &mut room, idx, hash)?;
@@ -330,7 +351,7 @@ impl TicoTrail {
         choice: u32,
         salt: BytesN<32>,
     ) -> Result<(), Error> {
-        player.require_auth();
+        authorize(&env, &player);
         let mut room = load(&env, &code)?;
         let idx = index_of(&room, &player)?;
         duel::reveal(&env, &mut room, idx, choice, salt)?;
@@ -341,7 +362,7 @@ impl TicoTrail {
 
     /// Duelo de dados: tira tu dado.
     pub fn duel_roll(env: Env, code: String, player: Address) -> Result<(), Error> {
-        player.require_auth();
+        authorize(&env, &player);
         let mut room = load(&env, &code)?;
         let idx = index_of(&room, &player)?;
         duel::roll(&env, &mut room, idx)?;
@@ -365,6 +386,42 @@ impl TicoTrail {
         storage::save_room(&env, &room);
         storage::bump_instance(&env);
         Ok(())
+    }
+
+    // ===================== sesión =====================
+
+    /// Registra una llave de sesión (firma la WALLET del jugador, una sola vez).
+    /// Desde ahí las acciones del juego las puede firmar `session` durante
+    /// ~1 día (SESSION_LEDGERS). Reemplaza cualquier sesión anterior.
+    pub fn start_session(env: Env, player: Address, session: Address) -> Result<Session, Error> {
+        player.require_auth();
+        if session == player {
+            return Err(Error::InvalidSession);
+        }
+        let s = Session {
+            key: session,
+            expires: env.ledger().sequence() + storage::SESSION_LEDGERS,
+        };
+        storage::save_session(&env, &player, &s);
+        storage::bump_instance(&env);
+        Ok(s)
+    }
+
+    /// Termina la sesión (la puede cerrar el jugador o la llave misma).
+    pub fn end_session(env: Env, player: Address) {
+        authorize(&env, &player);
+        storage::remove_session(&env, &player);
+    }
+
+    /// Sesión vigente del jugador: lista vacía si no tiene.
+    pub fn get_session(env: Env, player: Address) -> Vec<Session> {
+        let mut out = Vec::new(&env);
+        if let Some(s) = storage::load_session(&env, &player) {
+            if env.ledger().sequence() <= s.expires {
+                out.push_back(s);
+            }
+        }
+        out
     }
 
     // ===================== lecturas =====================
@@ -392,6 +449,8 @@ impl TicoTrail {
             max_players: MAX_PLAYERS,
             turn_timeout: game::TURN_TIMEOUT_SECS,
             duel_timeout: duel::DUEL_TIMEOUT_SECS,
+            announce_grace: game::ANNOUNCE_GRACE_SECS,
+            session_ledgers: storage::SESSION_LEDGERS,
         }
     }
 

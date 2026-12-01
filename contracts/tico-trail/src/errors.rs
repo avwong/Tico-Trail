@@ -32,4 +32,5 @@ pub enum Error {
     CreatorCannotLeave = 24,
     NotFinished = 25,
     AlreadyRecorded = 26,
+    InvalidSession = 27,
 }

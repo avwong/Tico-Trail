@@ -23,7 +23,7 @@
 //     contrato y su configuración siguen vivos.
 use soroban_sdk::{Address, Env, String, Vec};
 
-use crate::types::{Board, DataKey, PlayerStats, RankEntry, Room};
+use crate::types::{Board, DataKey, PlayerStats, RankEntry, Room, Session};
 
 /// Ledgers en un día (un ledger ≈ 5 s).
 pub const DAY_IN_LEDGERS: u32 = 17_280;
@@ -95,6 +95,34 @@ pub fn save_room(env: &Env, room: &Room) {
     let s = env.storage().temporary();
     s.set(&key, room);
     s.extend_ttl(&key, ROOM_TTL_THRESHOLD, ROOM_TTL_EXTEND_TO);
+}
+
+// ---------- temporary: llaves de sesión ----------
+
+/// Una sesión dura ~1 día. Vive en temporary con TTL igual a su duración:
+/// cuando vence, la entrada desaparece sola y el jugador vuelve a firmar con
+/// su wallet. Cada acción hecha con la sesión la extiende (actividad = vida).
+pub const SESSION_LEDGERS: u32 = DAY_IN_LEDGERS;
+/// Se extiende la sesión cuando le quedan menos de 12 h.
+pub const SESSION_TTL_THRESHOLD: u32 = DAY_IN_LEDGERS / 2;
+
+pub fn load_session(env: &Env, player: &Address) -> Option<Session> {
+    env.storage()
+        .temporary()
+        .get(&DataKey::Session(player.clone()))
+}
+
+pub fn save_session(env: &Env, player: &Address, session: &Session) {
+    let key = DataKey::Session(player.clone());
+    let s = env.storage().temporary();
+    s.set(&key, session);
+    s.extend_ttl(&key, SESSION_LEDGERS, SESSION_LEDGERS);
+}
+
+pub fn remove_session(env: &Env, player: &Address) {
+    env.storage()
+        .temporary()
+        .remove(&DataKey::Session(player.clone()));
 }
 
 // ---------- persistent: perfil y ranking ----------

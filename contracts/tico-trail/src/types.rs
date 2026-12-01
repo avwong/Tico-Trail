@@ -20,6 +20,8 @@ pub enum DataKey {
     Ranking,
     /// instance: cuántas salas se han creado (de aquí sale el código).
     RoomCounter,
+    /// temporary: llave de sesión vigente de un jugador.
+    Session(Address),
 }
 
 /// Tipo de casilla. Las zonas (playa, palmeras, montaña, volcán) son solo
@@ -155,6 +157,8 @@ pub enum LogKind {
     Retreat,
     ExtraTurn,
     Win,
+    /// Jugadas del duelo antes del resultado: player = a, a = jugada/dado de a, b = jugada/dado de b.
+    DuelMoves,
 }
 
 #[contracttype]
@@ -230,6 +234,16 @@ pub struct RankEntry {
     pub treasures: u32,
 }
 
+/// Llave de sesión: una cuenta temporal que firma las acciones del juego en
+/// nombre del jugador, para no abrir la wallet en cada tirada.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Session {
+    pub key: Address,
+    /// Último ledger en que la sesión es válida.
+    pub expires: u32,
+}
+
 /// Constantes del juego que el frontend necesita conocer.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -239,4 +253,9 @@ pub struct Config {
     pub max_players: u32,
     pub turn_timeout: u64,
     pub duel_timeout: u64,
+    /// Segundos extra que se suman al plazo de cada turno para que el
+    /// frontend alcance a mostrar los anuncios de lo que pasó.
+    pub announce_grace: u64,
+    /// Duración de una llave de sesión, en ledgers.
+    pub session_ledgers: u32,
 }
