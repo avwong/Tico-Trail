@@ -14,7 +14,6 @@ use soroban_sdk::{Bytes, BytesN, Env};
 
 use crate::errors::Error;
 use crate::game::{self, now, player, push_log, roll_die};
-use crate::storage;
 use crate::types::{Duel, DuelKind, DuelPhase, DuelReason, LogKind, Room, Status};
 
 /// Plazo de cada fase del duelo (commit, reveal o tirada).
@@ -255,12 +254,10 @@ pub fn resolve(env: &Env, room: &mut Room, reason: DuelReason, winner: u32, lose
         DuelReason::Collision => game::COLLISION_PENALTY,
     };
     push_log(room, LogKind::DuelWin, winner, loser, penalty);
-    let w = player(room, winner);
-    if !w.bot {
-        let mut s = storage::load_stats(env, &w.addr);
-        s.duels_won += 1;
-        storage::save_stats(env, &w.addr, &s);
-    }
+    // Se cuenta en la sala y se pasa al perfil en record_result (ver game::finish).
+    let mut w = player(room, winner);
+    w.duels += 1;
+    room.players.set(winner, w);
     game::retreat(room, loser, penalty);
     room.set_duel(None);
     game::end_turn(env, room);

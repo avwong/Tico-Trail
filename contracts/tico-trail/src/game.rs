@@ -138,13 +138,13 @@ pub fn move_player(env: &Env, room: &mut Room, board: &Board, idx: u32, steps: u
     set_pos(room, idx, pos);
     push_log(room, LogKind::Move, idx, pos, 0);
     if pos == GOAL {
-        finish(env, room, idx);
+        finish(room, idx);
         return;
     }
 
     let pos = apply_tile(room, board, idx, pos);
     if pos == GOAL {
-        finish(env, room, idx);
+        finish(room, idx);
         return;
     }
 
@@ -199,34 +199,48 @@ pub fn end_turn(env: &Env, room: &mut Room) {
     room.deadline = now(env) + TURN_TIMEOUT_SECS;
 }
 
-/// Alguien llegó al tesoro: termina la partida y se guardan estadísticas.
-pub fn finish(env: &Env, room: &mut Room, idx: u32) {
+/// Alguien llegó al tesoro: termina la partida.
+///
+/// Ojo: aquí NO se escriben las estadísticas. Quién gana depende del PRNG, y
+/// el PRNG da otro resultado al simular la transacción que al ejecutarla de
+/// verdad; si la escritura de Stats/Ranking dependiera del azar, el
+/// footprint de la simulación no incluiría esas claves y la transacción
+/// fallaría. Por eso el resultado se registra en una llamada aparte y
+/// determinista: record_result.
+pub fn finish(room: &mut Room, idx: u32) {
     let winner = player(room, idx);
     room.status = Status::Finished;
     room.set_duel(None);
     room.winner = Some(winner.addr.clone());
     push_log(room, LogKind::Win, idx, GOAL, 0);
+}
 
+/// Pasa el resultado de una partida terminada al perfil persistente de cada
+/// jugador (y al ranking si no era práctica). Solo una vez por partida.
+pub fn record_result(env: &Env, room: &mut Room) {
     let t = now(env);
     for i in 0..room.players.len() {
         let p = player(room, i);
         if p.bot {
             continue;
         }
+        let won = room.winner == Some(p.addr.clone());
         let mut s = storage::load_stats(env, &p.addr);
         s.games += 1;
+        s.duels_won += p.duels;
         s.last_played = t;
-        if i == idx {
+        if won {
             s.treasures += 1;
             if !room.practice {
                 s.wins += 1;
             }
         }
         storage::save_stats(env, &p.addr, &s);
-        if i == idx && !room.practice {
+        if won && !room.practice {
             update_ranking(env, &p.addr, s.wins, s.treasures);
         }
     }
+    room.recorded = true;
 }
 
 /// Tamaño del ranking global.

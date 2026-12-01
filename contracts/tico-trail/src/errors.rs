@@ -30,4 +30,6 @@ pub enum Error {
     NotAdmin = 22,
     InvalidBoard = 23,
     CreatorCannotLeave = 24,
+    NotFinished = 25,
+    AlreadyRecorded = 26,
 }

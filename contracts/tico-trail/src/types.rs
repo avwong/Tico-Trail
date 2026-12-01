@@ -18,6 +18,8 @@ pub enum DataKey {
     Stats(Address),
     /// persistent: ranking global (top 10 por victorias).
     Ranking,
+    /// instance: cuántas salas se han creado (de aquí sale el código).
+    RoomCounter,
 }
 
 /// Tipo de casilla. Las zonas (playa, palmeras, montaña, volcán) son solo
@@ -77,6 +79,8 @@ pub struct Player {
     pub skip: u32,
     /// Veces seguidas que se le jugó automático por no responder.
     pub missed: u32,
+    /// Duelos ganados en esta partida.
+    pub duels: u32,
 }
 
 #[contracttype]
@@ -188,6 +192,8 @@ pub struct Room {
     /// Últimos eventos de la partida (máximo LOG_SIZE).
     pub log: Vec<LogEntry>,
     pub created_at: u64,
+    /// Ya se pasó el resultado a las estadísticas (record_result).
+    pub recorded: bool,
 }
 
 impl Room {

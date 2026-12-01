@@ -108,7 +108,12 @@ impl Setup {
             let r = self.room(code);
             let addr = |i: u32| r.players.get(i).unwrap().addr;
             match r.status {
-                Status::Finished => return r,
+                Status::Finished => {
+                    if !r.recorded {
+                        self.client.record_result(code);
+                    }
+                    return self.room(code);
+                }
                 Status::Playing => {
                     self.client.roll(code, &addr(r.turn));
                 }
@@ -387,6 +392,11 @@ fn llegar_o_pasarse_del_tesoro_gana() {
     assert_eq!(s.pos(&code, 0), GOAL);
     assert_eq!(s.client.try_roll(&code, &u[1]), Err(Ok(Error::NotPlaying)));
 
+    // El resultado pasa al perfil en una llamada aparte (y solo una vez).
+    assert_eq!(s.client.get_stats(&u[0]).games, 0);
+    s.client.record_result(&code);
+    assert_eq!(s.client.try_record_result(&code), Err(Ok(Error::AlreadyRecorded)));
+
     let st = s.client.get_stats(&u[0]);
     assert_eq!((st.games, st.wins, st.treasures), (1, 1, 1));
     let st1 = s.client.get_stats(&u[1]);
@@ -547,7 +557,7 @@ fn piedra_papel_tijera_commit_reveal() {
     assert_eq!(s.pos(&code, 0), 10);
     assert_eq!(s.pos(&code, 1), 7);
     assert_eq!(r.turn, 1);
-    assert_eq!(s.client.get_stats(&u[0]).duels_won, 1);
+    assert_eq!(r.players.get(0).unwrap().duels, 1);
 }
 
 #[test]
@@ -611,6 +621,30 @@ fn solo_los_duelistas_juegan() {
         s.client.try_commit_move(&code, &u[0], &s.client.hash_move(&ROCK, &salt)),
         Err(Ok(Error::WrongPhase))
     );
+}
+
+#[test]
+fn registrar_resultado_solo_al_terminar() {
+    let s = setup();
+    let (code, _) = s.started(2);
+    assert_eq!(s.client.try_record_result(&code), Err(Ok(Error::NotFinished)));
+}
+
+#[test]
+fn codigos_de_sala_distintos_y_deterministas() {
+    let s = setup();
+    let mut seen = std::collections::BTreeSet::new();
+    for n in 0..2000u64 {
+        let c = code_from_number(&s.env, n);
+        let mut buf = [0u8; 4];
+        c.copy_into_slice(&mut buf);
+        assert!(seen.insert(buf));
+    }
+    let u = s.users(2);
+    let a = s.client.create_room(&u[0]);
+    let b = s.client.create_room(&u[1]);
+    assert_ne!(a, b);
+    assert_eq!(a, code_from_number(&s.env, 0));
 }
 
 #[test]
@@ -774,6 +808,7 @@ fn perfil_y_ranking_son_persistent_por_30_dias() {
     let (code, u) = s.started(2);
     s.set_positions(&code, &[28, 0]);
     s.force_roll(&code, 2);
+    s.client.record_result(&code);
     s.env.as_contract(&s.id, || {
         let p = s.env.storage().persistent();
         assert_eq!(p.get_ttl(&DataKey::Stats(u[0].clone())), STATS_TTL_EXTEND_TO);
