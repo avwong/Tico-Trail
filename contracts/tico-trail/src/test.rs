@@ -219,7 +219,7 @@ fn solo_el_creador_inicia_y_con_minimo_2() {
     let r = s.room(&code);
     assert_eq!(r.status, Status::Playing);
     assert_eq!(r.turn, 0);
-    assert_eq!(r.deadline, game::TURN_TIMEOUT_SECS);
+    assert_eq!(r.deadline, game::TURN_TIMEOUT_SECS + game::ANNOUNCE_GRACE_SECS);
     // Ya empezó: nadie más entra.
     let late = s.users(1);
     assert_eq!(s.client.try_join_room(&code, &late[0]), Err(Ok(Error::NotInLobby)));
@@ -276,7 +276,7 @@ fn auto_roll_solo_despues_del_plazo() {
     let (code, u) = s.started(3);
     // Cualquier jugador (no solo el de turno) puede llamarla, pero no antes de tiempo.
     assert_eq!(s.client.try_auto_roll(&code, &u[2]), Err(Ok(Error::TooEarly)));
-    s.advance_time(game::TURN_TIMEOUT_SECS + 1);
+    s.advance_time(game::TURN_TIMEOUT_SECS + game::ANNOUNCE_GRACE_SECS + 1);
     s.client.auto_roll(&code, &u[2]);
     let r = s.room(&code);
     let entry = r.log.iter().find(|e| e.kind == LogKind::Roll).unwrap();
@@ -301,7 +301,7 @@ fn jugador_ausente_sigue_recibiendo_tiradas_automaticas() {
             r.status = Status::Playing;
             r.set_duel(None);
         });
-        s.advance_time(game::TURN_TIMEOUT_SECS + 1);
+        s.advance_time(game::TURN_TIMEOUT_SECS + game::ANNOUNCE_GRACE_SECS + 1);
         s.client.auto_roll(&code, &u[1]);
     }
     assert_eq!(s.room(&code).players.get(0).unwrap().missed, 3);
@@ -512,7 +512,7 @@ fn escoger_rival_vencido_se_escoge_al_azar() {
     let s = setup();
     let (code, u) = s.started(4);
     s.force_roll(&code, 6);
-    s.advance_time(game::TURN_TIMEOUT_SECS + 1);
+    s.advance_time(game::TURN_TIMEOUT_SECS + game::ANNOUNCE_GRACE_SECS + 1);
     s.client.auto_roll(&code, &u[3]);
     let r = s.room(&code);
     assert_eq!(r.status, Status::Dueling);
@@ -840,6 +840,7 @@ fn tablero_por_defecto() {
     assert_eq!(b.tiles.get(25), Some(Tile::Volcano));
     let c = s.client.get_config();
     assert_eq!(c.turn_timeout, 15);
+    assert_eq!(c.announce_grace, 9);
     assert_eq!((c.min_players, c.max_players, c.board_size), (2, 4, 30));
 }
 
@@ -854,4 +855,127 @@ fn solo_el_admin_cambia_el_tablero() {
     assert_eq!(s.client.get_board().tiles.get(1), Some(Tile::Frog));
     b.tiles.pop_back();
     assert_eq!(s.client.try_set_board(&s.admin, &b), Err(Ok(Error::InvalidBoard)));
+}
+
+// ---------------------------------------------------------------- llaves de sesión
+
+#[test]
+fn con_sesion_firma_la_llave_y_no_la_wallet() {
+    let s = setup();
+    let (code, u) = s.started(2);
+    let key = Address::generate(&s.env);
+    let ses = s.client.start_session(&u[0], &key);
+    assert_eq!(ses.key, key);
+    assert_eq!(s.env.auths()[0].0, u[0]); // registrar la sesión lo firma la wallet
+    s.client.roll(&code, &u[0]);
+    assert_eq!(s.env.auths()[0].0, key); // tirar lo firma la llave de sesión
+    assert_eq!(s.client.get_session(&u[0]).len(), 1);
+}
+
+#[test]
+fn sin_sesion_firma_el_jugador_directo() {
+    let s = setup();
+    let (code, u) = s.started(2);
+    s.client.roll(&code, &u[0]);
+    assert_eq!(s.env.auths()[0].0, u[0]);
+}
+
+#[test]
+fn sesion_vencida_vuelve_a_pedir_la_wallet() {
+    let s = setup();
+    let (code, u) = s.started(2);
+    let key = Address::generate(&s.env);
+    s.client.start_session(&u[0], &key);
+    // La sala y la sesión duran lo mismo; para probar solo la sesión,
+    // la dejamos vencida a mano (expires en el pasado).
+    s.env.ledger().set_sequence_number(s.env.ledger().sequence() + 10);
+    s.env.as_contract(&s.id, || {
+        let mut ses = load_session(&s.env, &u[0]).unwrap();
+        ses.expires = s.env.ledger().sequence() - 1;
+        save_session(&s.env, &u[0], &ses);
+    });
+    assert_eq!(s.client.get_session(&u[0]).len(), 0);
+    s.client.roll(&code, &u[0]);
+    assert_eq!(s.env.auths()[0].0, u[0]);
+}
+
+#[test]
+#[should_panic]
+fn llave_ajena_no_sirve() {
+    // Solo la llave registrada puede firmar: si firma otra cuenta, falla.
+    use soroban_sdk::testutils::{MockAuth, MockAuthInvoke};
+    use soroban_sdk::IntoVal;
+    let s = setup();
+    let (code, u) = s.started(2);
+    let key = Address::generate(&s.env);
+    s.client.start_session(&u[0], &key);
+    let intruso = Address::generate(&s.env);
+    s.env.mock_auths(&[MockAuth {
+        address: &intruso,
+        invoke: &MockAuthInvoke {
+            contract: &s.id,
+            fn_name: "roll",
+            args: (code.clone(), u[0].clone()).into_val(&s.env),
+            sub_invokes: &[],
+        },
+    }]);
+    s.client.roll(&code, &u[0]);
+}
+
+#[test]
+fn registrar_sesion_siempre_pide_la_wallet() {
+    let s = setup();
+    let u = s.users(1);
+    let key = Address::generate(&s.env);
+    s.client.start_session(&u[0], &key);
+    // Aunque ya haya sesión, una nueva la tiene que firmar la wallet, no la llave.
+    s.client.start_session(&u[0], &Address::generate(&s.env));
+    assert_eq!(s.env.auths()[0].0, u[0]);
+    assert_eq!(s.client.try_start_session(&u[0], &u[0]), Err(Ok(Error::InvalidSession)));
+}
+
+#[test]
+fn la_sesion_es_temporary_y_se_extiende_con_actividad() {
+    let s = setup();
+    let (code, u) = s.started(2);
+    let key = Address::generate(&s.env);
+    s.client.start_session(&u[0], &key);
+    let k = DataKey::Session(u[0].clone());
+    let ttl = s.env.as_contract(&s.id, || s.env.storage().temporary().get_ttl(&k));
+    assert_eq!(ttl, SESSION_LEDGERS);
+    // Pasan 18 h: al jugar, la sesión se renueva por otro día.
+    let seq = s.env.ledger().sequence();
+    s.env.ledger().set_sequence_number(seq + SESSION_LEDGERS * 3 / 4);
+    s.client.roll(&code, &u[0]);
+    let ses = s.client.get_session(&u[0]).get(0).unwrap();
+    assert_eq!(ses.expires, s.env.ledger().sequence() + SESSION_LEDGERS);
+    let ttl = s.env.as_contract(&s.id, || s.env.storage().temporary().get_ttl(&k));
+    assert_eq!(ttl, SESSION_LEDGERS);
+}
+
+#[test]
+fn terminar_sesion() {
+    let s = setup();
+    let u = s.users(1);
+    s.client.start_session(&u[0], &Address::generate(&s.env));
+    s.client.end_session(&u[0]);
+    assert_eq!(s.client.get_session(&u[0]).len(), 0);
+}
+
+#[test]
+fn el_duelo_anota_las_jugadas() {
+    let s = setup();
+    let (code, u) = s.started(2);
+    s.force_duel(&code, DuelReason::Six, 0, 1, DuelKind::Dice);
+    while s.room(&code).status == Status::Dueling {
+        let d = s.room(&code).get_duel().unwrap();
+        if d.move_a == 0 {
+            s.client.duel_roll(&code, &u[0]);
+        } else {
+            s.client.duel_roll(&code, &u[1]);
+        }
+    }
+    let r = s.room(&code);
+    let m = r.log.iter().find(|e| e.kind == LogKind::DuelMoves).unwrap();
+    assert!(m.a >= 1 && m.b >= 1 && m.a != m.b);
 }
