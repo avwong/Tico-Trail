@@ -3,6 +3,7 @@
 use soroban_sdk::{contract, contractimpl, Address, Env};
 
 mod errors;
+mod storage;
 mod types;
 
 pub use errors::Error;
