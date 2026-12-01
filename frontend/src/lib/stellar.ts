@@ -107,19 +107,15 @@ function padResources<T>(tx: contract.AssembledTransaction<T>) {
   ;(tx as unknown as { simulationTransactionData: unknown }).simulationTransactionData = builder.build()
 }
 
-type Sendable<T> = Promise<contract.AssembledTransaction<T>>
+/** Los métodos que devuelven Result<T> del contrato traen unwrap(). */
+type Unwrapped<T> = T extends { unwrap(): infer U } ? U : T
 
 /** Simula, agrega margen, firma con la wallet y envía. Devuelve el resultado. */
-async function send<T>(build: Sendable<T>): Promise<T> {
+async function send<T>(build: Promise<contract.AssembledTransaction<T>>): Promise<Unwrapped<T>> {
   const tx = await build
   padResources(tx)
   const sent = await tx.signAndSend()
-  const result = sent.result as unknown
-  // Los métodos que devuelven Result<T> del contrato traen unwrap().
-  if (result && typeof result === 'object' && 'unwrap' in result) {
-    return (result as { unwrap: () => T }).unwrap()
-  }
-  return result as T
+  return unwrap<Unwrapped<T>>(sent.result)
 }
 
 function unwrap<T>(r: unknown): T {
@@ -152,12 +148,12 @@ export async function getRanking(): Promise<RankEntry[]> {
 export function actions(address: string, sign: Signer) {
   const c = writer(address, sign)
   return {
-    createRoom: () => send<string>(c.create_room({ creator: address }) as Sendable<string>),
-    createPractice: () => send<string>(c.create_practice({ player: address }) as Sendable<string>),
+    createRoom: () => send(c.create_room({ creator: address })),
+    createPractice: () => send(c.create_practice({ player: address })),
     joinRoom: (code: string) => send(c.join_room({ code, player: address })),
     leaveRoom: (code: string) => send(c.leave_room({ code, player: address })),
     startGame: (code: string) => send(c.start_game({ code, creator: address })),
-    roll: (code: string) => send<number>(c.roll({ code, player: address }) as Sendable<number>),
+    roll: (code: string) => send(c.roll({ code, player: address })),
     chooseRival: (code: string, rival: number) => send(c.choose_rival({ code, player: address, rival })),
     autoRoll: (code: string) => send(c.auto_roll({ code, caller: address })),
     commitMove: (code: string, hash: Buffer) => send(c.commit_move({ code, player: address, hash })),

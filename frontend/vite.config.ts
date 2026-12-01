@@ -3,7 +3,7 @@ import { defineConfig } from 'vite'
 import { fileURLToPath } from 'node:url'
 
 // Los bindings generados con `stellar contract bindings typescript` se
-// importan directo desde su código fuente con el alias "tico_trail".
+// importan directo desde su cÃ³digo fuente con el alias "tico_trail".
 export default defineConfig({
   plugins: [react()],
   resolve: {

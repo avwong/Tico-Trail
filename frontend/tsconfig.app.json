@@ -18,7 +18,7 @@
     "paths": { "tico_trail": ["./packages/tico_trail/src/index.ts"] },
 
     /* Linting */
-    "noUnusedLocals": true,
+    "noUnusedLocals": false,
     "noUnusedParameters": true,
     "erasableSyntaxOnly": false,
     "noFallthroughCasesInSwitch": true

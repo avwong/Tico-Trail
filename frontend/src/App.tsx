@@ -1,122 +1,148 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { actions, friendlyError, getBoard, CONTRACT_ID, type Tile } from './lib/stellar'
+import { connectWallet, disconnectWallet, restoreWallet, signTransaction } from './lib/wallet'
+import { shortAddr } from './lib/game'
+import { useRoom } from './hooks/useRoom'
+import Home from './components/Home'
+import Lobby from './components/Lobby'
+import Game from './components/Game'
 
-function App() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+function codeFromHash() {
+  const m = location.hash.match(/^#\/sala\/([A-Z]{4})$/i)
+  return m ? m[1].toUpperCase() : null
 }
 
-export default App
+export default function App() {
+  const [address, setAddress] = useState<string | null>(null)
+  const [code, setCode] = useState<string | null>(codeFromHash)
+  const [tiles, setTiles] = useState<Tile[]>([])
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const { room, missing, refresh } = useRoom(code)
+
+  useEffect(() => {
+    restoreWallet().then(setAddress)
+    getBoard().then((b) => setTiles(b.tiles)).catch((e) => setError(friendlyError(e)))
+    const onHash = () => setCode(codeFromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  const act = useMemo(() => (address ? actions(address, signTransaction) : null), [address])
+
+  /** Corre una transacción mostrando estado y errores amigables. */
+  const run = useCallback(
+    async <T,>(label: string, fn: () => Promise<T>): Promise<T | undefined> => {
+      setBusy(label)
+      setError(null)
+      try {
+        const r = await fn()
+        await refresh()
+        return r
+      } catch (e) {
+        console.error(e)
+        setError(friendlyError(e))
+        return undefined
+      } finally {
+        setBusy(null)
+      }
+    },
+    [refresh],
+  )
+
+  function enter(c: string) {
+    if (!c) return
+    location.hash = `#/sala/${c}`
+  }
+  function exit() {
+    location.hash = ''
+  }
+
+  async function connect() {
+    try {
+      setAddress(await connectWallet())
+    } catch (e) {
+      setError(friendlyError(e))
+    }
+  }
+
+  return (
+    <div className="app">
+      <header className="top">
+        <h1 onClick={exit}>
+          <span className="logo">🏝️</span> Tico Trail
+        </h1>
+        <div className="wallet">
+          {address ? (
+            <>
+              <span className="addr">{shortAddr(address)}</span>
+              <button className="btn btn-small btn-ghost" onClick={async () => { await disconnectWallet(); setAddress(null) }}>
+                Salir
+              </button>
+            </>
+          ) : (
+            <button className="btn btn-small" onClick={connect}>Conectar wallet</button>
+          )}
+        </div>
+      </header>
+
+      {busy && <div className="toast busy">⏳ {busy} (firma en tu wallet)</div>}
+      {error && (
+        <div className="toast error" onClick={() => setError(null)}>
+          ⚠️ {error}
+        </div>
+      )}
+
+      <main>
+        {!address && (
+          <section className="panel hero">
+            <h2>¡Pura vida, aventurero!</h2>
+            <p>
+              Un juego de tablero on-chain para 2 a 4 jugadores en Stellar Testnet. Conecta una wallet
+              (Freighter, xBull, Albedo…) con fondos de Testnet para jugar.
+            </p>
+            <button className="btn btn-big" onClick={connect}>Conectar wallet</button>
+            <p className="muted small">
+              ¿Sin XLM de prueba? Usa el{' '}
+              <a href="https://lab.stellar.org/account/fund?$=network$id=testnet" target="_blank" rel="noreferrer">
+                faucet de Testnet
+              </a>
+              .
+            </p>
+          </section>
+        )}
+
+        {address && act && !code && <Home address={address} act={act} run={run} onEnter={enter} />}
+
+        {address && act && code && !room && (
+          <section className="panel">
+            {missing ? (
+              <>
+                <h2>Sala {code} no encontrada</h2>
+                <p className="muted">No existe o ya expiró (las salas abandonadas se borran solas por TTL).</p>
+                <button className="btn" onClick={exit}>Volver</button>
+              </>
+            ) : (
+              <p>Cargando sala {code}…</p>
+            )}
+          </section>
+        )}
+
+        {address && act && room && room.status.tag === 'Lobby' && (
+          <Lobby room={room} me={address} act={act} run={run} onExit={exit} />
+        )}
+        {address && act && room && room.status.tag !== 'Lobby' && (
+          <Game room={room} tiles={tiles} me={address} act={act} run={run} busy={!!busy} onExit={exit} />
+        )}
+      </main>
+
+      <footer>
+        Contrato en Testnet:{' '}
+        <a href={`https://stellar.expert/explorer/testnet/contract/${CONTRACT_ID}`} target="_blank" rel="noreferrer">
+          {shortAddr(CONTRACT_ID)}
+        </a>{' '}
+        · hecho con Soroban 🇨🇷
+      </footer>
+    </div>
+  )
+}
