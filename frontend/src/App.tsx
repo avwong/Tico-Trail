@@ -29,6 +29,8 @@ export default function App() {
   }, [])
 
   const act = useMemo(() => (address ? actions(address, signTransaction) : null), [address])
+  // Sin wallet se puede observar una sala (solo lectura): los botones no aparecen.
+  const viewer = useMemo(() => actions('', signTransaction), [])
 
   /** Corre una transacción mostrando estado y errores amigables. */
   const run = useCallback(
@@ -94,7 +96,7 @@ export default function App() {
       )}
 
       <main>
-        {!address && (
+        {!address && !code && (
           <section className="panel hero">
             <h2>¡Pura vida, aventurero!</h2>
             <p>
@@ -114,7 +116,7 @@ export default function App() {
 
         {address && act && !code && <Home address={address} act={act} run={run} onEnter={enter} />}
 
-        {address && act && code && !room && (
+        {code && !room && (
           <section className="panel">
             {missing ? (
               <>
@@ -131,8 +133,8 @@ export default function App() {
         {address && act && room && room.status.tag === 'Lobby' && (
           <Lobby room={room} me={address} act={act} run={run} onExit={exit} />
         )}
-        {address && act && room && room.status.tag !== 'Lobby' && (
-          <Game room={room} tiles={tiles} me={address} act={act} run={run} busy={!!busy} onExit={exit} />
+        {room && room.status.tag !== 'Lobby' && (
+          <Game room={room} tiles={tiles} me={address ?? ''} act={act ?? viewer} run={run} busy={!!busy} onExit={exit} />
         )}
       </main>
 
