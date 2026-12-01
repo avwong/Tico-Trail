@@ -74,21 +74,39 @@ fn new_player(addr: Address, bot: bool) -> Player {
         bot,
         skip: 0,
         missed: 0,
+        duels: 0,
     }
 }
 
-/// Genera un código de 4 letras que no esté en uso.
+/// Sin I ni O para que no se confundan con 1 y 0.
+const LETTERS: &[u8; 24] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
+/// 24^4 códigos posibles.
+const CODE_SPACE: u64 = 331_776;
+
+/// Convierte un número en un código de 4 letras. Multiplicar por un primo que
+/// no divide a 24^4 es una biyección: códigos que se ven al azar, sin repetirse.
+pub fn code_from_number(env: &Env, n: u64) -> String {
+    let mut x = (n.wrapping_mul(7_919).wrapping_add(104_729)) % CODE_SPACE;
+    let mut buf = [0u8; CODE_LEN as usize];
+    for b in buf.iter_mut() {
+        *b = LETTERS[(x % 24) as usize];
+        x /= 24;
+    }
+    String::from_bytes(env, &buf)
+}
+
+/// Genera un código de sala libre.
+///
+/// No usamos el PRNG: la clave de la sala tiene que ser la misma al simular
+/// la transacción y al ejecutarla (el footprint se calcula en la simulación),
+/// y el PRNG da valores distintos en cada caso. Usamos un contador.
 fn new_code(env: &Env) -> Result<String, Error> {
-    // Sin I ni O para que no se confundan con 1 y 0.
-    const LETTERS: &[u8; 24] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
+    let mut n = storage::next_room_number(env);
     for _ in 0..10 {
-        let mut buf = [0u8; CODE_LEN as usize];
-        for b in buf.iter_mut() {
-            let i = env.prng().gen_range::<u64>(0..LETTERS.len() as u64) as usize;
-            *b = LETTERS[i];
-        }
-        let code = String::from_bytes(env, &buf);
+        let code = code_from_number(env, n);
+        n += 1;
         if !storage::room_exists(env, &code) {
+            storage::set_room_number(env, n);
             return Ok(code);
         }
     }
@@ -113,6 +131,7 @@ fn new_room(env: &Env, code: String, creator: Address, practice: bool) -> Room {
         seq: 0,
         log: Vec::new(env),
         created_at: now(env),
+        recorded: false,
     }
 }
 
@@ -328,6 +347,23 @@ impl TicoTrail {
         duel::roll(&env, &mut room, idx)?;
         responded(&mut room, idx);
         commit_room(&env, &mut room);
+        Ok(())
+    }
+
+    /// Pasa el resultado de una partida terminada al perfil (persistent) de
+    /// cada jugador y al ranking. Cualquiera puede llamarla, una sola vez.
+    /// Es una llamada aparte porque quién gana depende del azar (ver game::finish).
+    pub fn record_result(env: Env, code: String) -> Result<(), Error> {
+        let mut room = load(&env, &code)?;
+        if room.status != Status::Finished {
+            return Err(Error::NotFinished);
+        }
+        if room.recorded {
+            return Err(Error::AlreadyRecorded);
+        }
+        game::record_result(&env, &mut room);
+        storage::save_room(&env, &room);
+        storage::bump_instance(&env);
         Ok(())
     }
 

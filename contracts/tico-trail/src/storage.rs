@@ -65,6 +65,17 @@ pub fn get_board(env: &Env) -> Board {
     env.storage().instance().get(&DataKey::Board).unwrap()
 }
 
+pub fn next_room_number(env: &Env) -> u64 {
+    env.storage()
+        .instance()
+        .get(&DataKey::RoomCounter)
+        .unwrap_or(0)
+}
+
+pub fn set_room_number(env: &Env, n: u64) {
+    env.storage().instance().set(&DataKey::RoomCounter, &n);
+}
+
 // ---------- temporary: salas ----------
 
 pub fn room_exists(env: &Env, code: &String) -> bool {
