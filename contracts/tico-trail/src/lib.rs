@@ -1,0 +1,11 @@
+// Tico Trail: juego de tablero on-chain para 2 a 4 jugadores.
+#![no_std]
+use soroban_sdk::{contract, contractimpl, Address, Env};
+
+#[contract]
+pub struct TicoTrail;
+
+#[contractimpl]
+impl TicoTrail {
+    pub fn __constructor(_env: Env, _admin: Address) {}
+}
