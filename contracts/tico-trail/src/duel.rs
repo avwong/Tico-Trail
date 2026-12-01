@@ -243,6 +243,7 @@ fn new_round(env: &Env, room: &mut Room, mut d: Duel) {
 }
 
 fn settle(env: &Env, room: &mut Room, d: &Duel, a_wins: bool) {
+    push_log(room, LogKind::DuelMoves, d.a, d.move_a, d.move_b);
     let (w, l) = if a_wins { (d.a, d.b) } else { (d.b, d.a) };
     resolve(env, room, d.reason, w, l);
 }

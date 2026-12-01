@@ -10,6 +10,10 @@ use crate::types::{Board, DuelReason, LogEntry, LogKind, Player, RankEntry, Room
 /// Segundos para tirar el dado (o escoger rival) antes de que cualquier
 /// jugador pueda forzar una tirada automática.
 pub const TURN_TIMEOUT_SECS: u64 = 15;
+/// Tiempo extra para que el frontend muestre los anuncios (3 s cada uno:
+/// lo que hiciste, "turno de...", lo que hizo el rival) antes de que corran
+/// los 15 s del siguiente jugador.
+pub const ANNOUNCE_GRACE_SECS: u64 = 9;
 /// Retroceso del perdedor según el motivo del duelo.
 pub const SIX_DUEL_PENALTY: u32 = 5;
 pub const COLLISION_PENALTY: u32 = 3;
@@ -96,7 +100,7 @@ pub fn play_roll(env: &Env, room: &mut Room, board: &Board, dice: u32, auto: boo
             duel::start(env, room, DuelReason::Six, idx, rival);
         } else {
             room.status = Status::ChoosingRival;
-            room.deadline = now(env) + TURN_TIMEOUT_SECS;
+            room.deadline = now(env) + TURN_TIMEOUT_SECS + ANNOUNCE_GRACE_SECS;
         }
         return;
     }
@@ -196,7 +200,7 @@ pub fn end_turn(env: &Env, room: &mut Room) {
             push_log(room, LogKind::Skip, room.turn, 0, 0);
         }
     }
-    room.deadline = now(env) + TURN_TIMEOUT_SECS;
+    room.deadline = now(env) + TURN_TIMEOUT_SECS + ANNOUNCE_GRACE_SECS;
 }
 
 /// Alguien llegó al tesoro: termina la partida.
