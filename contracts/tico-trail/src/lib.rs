@@ -2,6 +2,12 @@
 #![no_std]
 use soroban_sdk::{contract, contractimpl, Address, Env};
 
+mod errors;
+mod types;
+
+pub use errors::Error;
+pub use types::*;
+
 #[contract]
 pub struct TicoTrail;
 
