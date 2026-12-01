@@ -1,0 +1,188 @@
+// Acceso al contrato en Stellar Testnet usando los bindings generados.
+// No hay servidor: lecturas = simulaciones contra el RPC; escrituras =
+// transacciones firmadas por la wallet del jugador.
+import { Buffer } from 'buffer'
+import { Client, networks, SorobanDataBuilder, contract } from 'tico_trail'
+import type { Room, Board, PlayerStats, RankEntry } from 'tico_trail'
+
+export type { Room, Board, PlayerStats, RankEntry, Player, Duel, LogEntry, Tile } from 'tico_trail'
+
+// En Node (pruebas) import.meta.env no existe.
+const ENV: Record<string, string | undefined> = (import.meta as { env?: Record<string, string> }).env ?? {}
+
+export const RPC_URL = ENV.VITE_RPC_URL ?? 'https://soroban-testnet.stellar.org'
+export const NETWORK_PASSPHRASE = networks.testnet.networkPassphrase
+export const CONTRACT_ID: string = ENV.VITE_CONTRACT_ID ?? networks.testnet.contractId
+
+/** Función de firma que entrega la wallet (Stellar Wallets Kit). */
+export type Signer = (xdr: string, opts?: { networkPassphrase?: string; address?: string }) =>
+  Promise<{ signedTxXdr: string; signerAddress?: string }>
+
+/** Cliente de solo lectura (las lecturas no necesitan cuenta ni firma). */
+const reader = new Client({
+  contractId: CONTRACT_ID,
+  networkPassphrase: NETWORK_PASSPHRASE,
+  rpcUrl: RPC_URL,
+})
+
+function writer(publicKey: string, signTransaction: Signer) {
+  return new Client({
+    contractId: CONTRACT_ID,
+    networkPassphrase: NETWORK_PASSPHRASE,
+    rpcUrl: RPC_URL,
+    publicKey,
+    signTransaction,
+  })
+}
+
+// ---------------------------------------------------------------- errores
+
+/** Mensajes en español para los errores del contrato (Error(Contract, #n)). */
+const ERRORS: Record<number, string> = {
+  1: 'No existe esa sala (o ya expiró).',
+  2: 'La sala está llena (máximo 4).',
+  3: 'Ya estás en esa sala.',
+  4: 'La sala ya no está esperando jugadores.',
+  5: 'Solo quien creó la sala puede iniciarla.',
+  6: 'Se necesitan al menos 2 jugadores.',
+  7: 'La partida no está esperando una tirada.',
+  8: 'No es tu turno.',
+  9: 'No eres jugador de esta sala.',
+  10: 'Todavía no se vence el plazo.',
+  11: 'Rival inválido.',
+  12: 'No hay duelo en curso.',
+  13: 'No participas en este duelo.',
+  14: 'Esa acción no corresponde a esta fase.',
+  15: 'Ya mandaste tu jugada.',
+  16: 'Ya revelaste tu jugada.',
+  17: 'La jugada revelada no coincide con el compromiso.',
+  18: 'Jugada inválida.',
+  19: 'Ya tiraste tu dado.',
+  20: 'No se pudo generar un código de sala.',
+  25: 'La partida todavía no termina.',
+  26: 'El resultado ya se registró.',
+}
+
+export function friendlyError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e)
+  const m = msg.match(/Error\(Contract, #(\d+)\)/)
+  if (m) return ERRORS[Number(m[1])] ?? `Error del contrato #${m[1]}`
+  if (/rejected|declined|denied|cancel/i.test(msg)) return 'Firma cancelada en la wallet.'
+  if (/txBadSeq/i.test(msg)) return 'Secuencia de cuenta desactualizada, intenta de nuevo.'
+  return msg.length > 180 ? msg.slice(0, 180) + '…' : msg
+}
+
+// ---------------------------------------------------------------- envío
+
+/**
+ * Margen de recursos. El dado usa env.prng(), y la simulación (que calcula
+ * CPU y bytes a escribir) obtiene otros números al azar que la ejecución
+ * real: si en la real el bot juega más turnos o la sala crece más, la
+ * transacción se pasaría del presupuesto simulado. Por eso inflamos el
+ * presupuesto antes de firmar. En Testnet el costo extra es mínimo.
+ */
+const CPU_FACTOR = 1.6
+const CPU_EXTRA = 3_000_000
+const WRITE_EXTRA = 4_096
+const FEE_FACTOR = 2n
+const FEE_EXTRA = 300_000n
+
+// La SDK nueva expone los campos XDR como propiedades y la vieja como funciones.
+function field<T>(obj: unknown, key: string): T {
+  const v = (obj as Record<string, unknown>)[key]
+  return (typeof v === 'function' ? (v as () => T).call(obj) : v) as T
+}
+
+function padResources<T>(tx: contract.AssembledTransaction<T>) {
+  const data = tx.simulationData.transactionData
+  const res = field<object>(data, 'resources')
+  const builder = new SorobanDataBuilder(data)
+  builder.setResources(
+    Math.ceil(Number(field(res, 'instructions')) * CPU_FACTOR) + CPU_EXTRA,
+    Number(field(res, 'diskReadBytes')),
+    Number(field(res, 'writeBytes')) + WRITE_EXTRA,
+  )
+  builder.setResourceFee(BigInt(String(field(data, 'resourceFee'))) * FEE_FACTOR + FEE_EXTRA)
+  // sign() vuelve a armar la transacción con estos datos.
+  ;(tx as unknown as { simulationTransactionData: unknown }).simulationTransactionData = builder.build()
+}
+
+type Sendable<T> = Promise<contract.AssembledTransaction<T>>
+
+/** Simula, agrega margen, firma con la wallet y envía. Devuelve el resultado. */
+async function send<T>(build: Sendable<T>): Promise<T> {
+  const tx = await build
+  padResources(tx)
+  const sent = await tx.signAndSend()
+  const result = sent.result as unknown
+  // Los métodos que devuelven Result<T> del contrato traen unwrap().
+  if (result && typeof result === 'object' && 'unwrap' in result) {
+    return (result as { unwrap: () => T }).unwrap()
+  }
+  return result as T
+}
+
+function unwrap<T>(r: unknown): T {
+  if (r && typeof r === 'object' && 'unwrap' in r) return (r as { unwrap: () => T }).unwrap()
+  return r as T
+}
+
+// ---------------------------------------------------------------- lecturas
+
+export async function getRoom(code: string): Promise<Room | null> {
+  const tx = await reader.get_room({ code })
+  const r = tx.result as unknown as { isOk: () => boolean; unwrap: () => Room }
+  return r.isOk() ? r.unwrap() : null
+}
+
+export async function getBoard(): Promise<Board> {
+  return (await reader.get_board()).result
+}
+
+export async function getStats(player: string): Promise<PlayerStats> {
+  return (await reader.get_stats({ player })).result
+}
+
+export async function getRanking(): Promise<RankEntry[]> {
+  return (await reader.get_ranking()).result
+}
+
+// ---------------------------------------------------------------- acciones
+
+export function actions(address: string, sign: Signer) {
+  const c = writer(address, sign)
+  return {
+    createRoom: () => send<string>(c.create_room({ creator: address }) as Sendable<string>),
+    createPractice: () => send<string>(c.create_practice({ player: address }) as Sendable<string>),
+    joinRoom: (code: string) => send(c.join_room({ code, player: address })),
+    leaveRoom: (code: string) => send(c.leave_room({ code, player: address })),
+    startGame: (code: string) => send(c.start_game({ code, creator: address })),
+    roll: (code: string) => send<number>(c.roll({ code, player: address }) as Sendable<number>),
+    chooseRival: (code: string, rival: number) => send(c.choose_rival({ code, player: address, rival })),
+    autoRoll: (code: string) => send(c.auto_roll({ code, caller: address })),
+    commitMove: (code: string, hash: Buffer) => send(c.commit_move({ code, player: address, hash })),
+    revealMove: (code: string, choice: number, salt: Buffer) =>
+      send(c.reveal_move({ code, player: address, choice, salt })),
+    duelRoll: (code: string) => send(c.duel_roll({ code, player: address })),
+    recordResult: (code: string) => send(c.record_result({ code })),
+  }
+}
+
+export type Actions = ReturnType<typeof actions>
+
+// ---------------------------------------------------------------- commit-reveal
+
+/** sha256(jugada como 1 byte || sal de 32 bytes), igual que duel::commitment. */
+export async function commitment(choice: number, salt: Uint8Array): Promise<Buffer> {
+  const data = new Uint8Array(33)
+  data[0] = choice
+  data.set(salt, 1)
+  const digest = await crypto.subtle.digest('SHA-256', data)
+  return Buffer.from(digest)
+}
+
+export function newSalt(): Uint8Array {
+  return crypto.getRandomValues(new Uint8Array(32))
+}
+
+export { unwrap }
