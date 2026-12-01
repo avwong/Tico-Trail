@@ -109,7 +109,7 @@ fn new_room(env: &Env, code: String, creator: Address, practice: bool) -> Room {
         extra_turn: false,
         last_roll: 0,
         winner: None,
-        duel: None,
+        duel: Vec::new(env),
         seq: 0,
         log: Vec::new(env),
         created_at: now(env),

@@ -49,7 +49,7 @@ pub fn start(env: &Env, room: &mut Room, reason: DuelReason, a: u32, b: u32) {
 
 pub fn start_kind(env: &Env, room: &mut Room, reason: DuelReason, a: u32, b: u32, kind: DuelKind) {
     room.status = Status::Dueling;
-    room.duel = Some(Duel {
+    room.set_duel(Some(Duel {
         kind,
         reason,
         phase: if kind == DuelKind::Rps {
@@ -65,7 +65,7 @@ pub fn start_kind(env: &Env, room: &mut Room, reason: DuelReason, a: u32, b: u32
         move_b: 0,
         deadline: now(env) + DUEL_TIMEOUT_SECS,
         round: 1,
-    });
+    }));
     push_log(room, LogKind::DuelStart, a, b, (kind == DuelKind::Dice) as u32);
     advance(env, room);
 }
@@ -74,7 +74,7 @@ fn current(room: &Room) -> Result<Duel, Error> {
     if room.status != Status::Dueling {
         return Err(Error::NoDuel);
     }
-    room.duel.clone().ok_or(Error::NoDuel)
+    room.get_duel().ok_or(Error::NoDuel)
 }
 
 /// Lado del jugador en el duelo: true = a, false = b.
@@ -99,7 +99,7 @@ pub fn commit(env: &Env, room: &mut Room, idx: u32, hash: BytesN<32>) -> Result<
         return Err(Error::AlreadyCommitted);
     }
     *slot = Some(hash);
-    room.duel = Some(d);
+    room.set_duel(Some(d));
     advance(env, room);
     Ok(())
 }
@@ -131,7 +131,7 @@ pub fn reveal(
         return Err(Error::BadReveal);
     }
     *mv = choice;
-    room.duel = Some(d);
+    room.set_duel(Some(d));
     advance(env, room);
     Ok(())
 }
@@ -147,7 +147,7 @@ pub fn roll(env: &Env, room: &mut Room, idx: u32) -> Result<(), Error> {
         return Err(Error::AlreadyRolled);
     }
     *mv = roll_die(env);
-    room.duel = Some(d);
+    room.set_duel(Some(d));
     advance(env, room);
     Ok(())
 }
@@ -156,7 +156,7 @@ pub fn roll(env: &Env, room: &mut Room, idx: u32) -> Result<(), Error> {
 /// dos ya jugaron. Resuelve el duelo cuando hay ganador.
 fn advance(env: &Env, room: &mut Room) {
     for _ in 0..8 {
-        let mut d = match room.duel.clone() {
+        let mut d = match room.get_duel() {
             Some(d) if room.status == Status::Dueling => d,
             _ => return,
         };
@@ -176,10 +176,10 @@ fn advance(env: &Env, room: &mut Room) {
                 if d.commit_a.is_some() && d.commit_b.is_some() {
                     d.phase = DuelPhase::Reveal;
                     d.deadline = now(env) + DUEL_TIMEOUT_SECS;
-                    room.duel = Some(d);
+                    room.set_duel(Some(d));
                     continue;
                 }
-                room.duel = Some(d);
+                room.set_duel(Some(d));
                 return;
             }
             DuelPhase::Reveal => {
@@ -190,7 +190,7 @@ fn advance(env: &Env, room: &mut Room) {
                     d.move_b = env.prng().gen_range::<u64>(1..=3) as u32;
                 }
                 if d.move_a == 0 || d.move_b == 0 {
-                    room.duel = Some(d);
+                    room.set_duel(Some(d));
                     return;
                 }
                 if d.move_a == d.move_b {
@@ -198,7 +198,7 @@ fn advance(env: &Env, room: &mut Room) {
                     continue;
                 }
                 let a_wins = beats(d.move_a, d.move_b);
-                room.duel = Some(d.clone());
+                room.set_duel(Some(d.clone()));
                 settle(env, room, &d, a_wins);
                 return;
             }
@@ -210,7 +210,7 @@ fn advance(env: &Env, room: &mut Room) {
                     d.move_b = roll_die(env);
                 }
                 if d.move_a == 0 || d.move_b == 0 {
-                    room.duel = Some(d);
+                    room.set_duel(Some(d));
                     return;
                 }
                 if d.move_a == d.move_b {
@@ -218,7 +218,7 @@ fn advance(env: &Env, room: &mut Room) {
                     continue;
                 }
                 let a_wins = d.move_a > d.move_b;
-                room.duel = Some(d.clone());
+                room.set_duel(Some(d.clone()));
                 settle(env, room, &d, a_wins);
                 return;
             }
@@ -240,7 +240,7 @@ fn new_round(env: &Env, room: &mut Room, mut d: Duel) {
     };
     d.deadline = now(env) + DUEL_TIMEOUT_SECS;
     push_log(room, LogKind::DuelTie, d.a, d.round, d.b);
-    room.duel = Some(d);
+    room.set_duel(Some(d));
 }
 
 fn settle(env: &Env, room: &mut Room, d: &Duel, a_wins: bool) {
@@ -262,7 +262,7 @@ pub fn resolve(env: &Env, room: &mut Room, reason: DuelReason, winner: u32, lose
         storage::save_stats(env, &w.addr, &s);
     }
     game::retreat(room, loser, penalty);
-    room.duel = None;
+    room.set_duel(None);
     game::end_turn(env, room);
 }
 
@@ -296,7 +296,7 @@ pub fn timeout(env: &Env, room: &mut Room) -> Result<(), Error> {
                 d.move_a = roll_die(env);
                 d.move_b = roll_die(env);
             }
-            room.duel = Some(d.clone());
+            room.set_duel(Some(d.clone()));
             let a_wins = d.move_a > d.move_b;
             settle(env, room, &d, a_wins);
             return Ok(());

@@ -181,12 +181,27 @@ pub struct Room {
     pub extra_turn: bool,
     pub last_roll: u32,
     pub winner: Option<Address>,
-    pub duel: Option<Duel>,
+    /// Duelo en curso: 0 o 1 elemento (Option<struct> no se puede usar aquí).
+    pub duel: Vec<Duel>,
     /// Contador de eventos; el frontend lo usa para saber si algo cambió.
     pub seq: u32,
     /// Últimos eventos de la partida (máximo LOG_SIZE).
     pub log: Vec<LogEntry>,
     pub created_at: u64,
+}
+
+impl Room {
+    pub fn get_duel(&self) -> Option<Duel> {
+        self.duel.get(0)
+    }
+
+    pub fn set_duel(&mut self, duel: Option<Duel>) {
+        let mut v = Vec::new(self.duel.env());
+        if let Some(d) = duel {
+            v.push_back(d);
+        }
+        self.duel = v;
+    }
 }
 
 #[contracttype]

@@ -178,7 +178,7 @@ pub fn end_turn(env: &Env, room: &mut Room) {
         return;
     }
     room.status = Status::Playing;
-    room.duel = None;
+    room.set_duel(None);
     if room.extra_turn {
         room.extra_turn = false;
         push_log(room, LogKind::ExtraTurn, room.turn, 0, 0);
@@ -203,7 +203,7 @@ pub fn end_turn(env: &Env, room: &mut Room) {
 pub fn finish(env: &Env, room: &mut Room, idx: u32) {
     let winner = player(room, idx);
     room.status = Status::Finished;
-    room.duel = None;
+    room.set_duel(None);
     room.winner = Some(winner.addr.clone());
     push_log(room, LogKind::Win, idx, GOAL, 0);
 
