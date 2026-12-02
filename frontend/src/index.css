@@ -208,3 +208,10 @@ footer { text-align: center; font-size: 9px; padding: 16px; color: var(--sea-dar
 .announce p:first-child { font-size: 13px; color: var(--sea-dark); }
 @keyframes pop { from { transform: translate(-50%, -50%) scale(0.7); } to { transform: translate(-50%, -50%) scale(1); } }
 .waitbox { text-align: center; background: #fff3c4; }
+
+/* ---------------- volver al inicio */
+.backbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.modal-bg { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; background: rgba(43, 29, 14, 0.55); }
+.modal { max-width: 440px; margin: 0 16px; }
+.modal .row { margin-top: 12px; flex-wrap: wrap; }
+.inline-code { background: var(--sea); color: var(--sun); padding: 2px 6px; letter-spacing: 3px; }

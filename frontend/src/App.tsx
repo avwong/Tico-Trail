@@ -119,7 +119,17 @@ export default function App() {
     location.hash = `#/sala/${c}`
   }
   function exit() {
+    setConfirmExit(false)
     location.hash = ''
+  }
+
+  // "Volver al inicio" solo sale de la vista de la sala: la partida y la
+  // sesión siguen vivas en el contrato y se puede volver con el código.
+  const [confirmExit, setConfirmExit] = useState(false)
+  const inProgress = !!room && ['Playing', 'ChoosingRival', 'Dueling'].includes(room.status.tag)
+  function askExit() {
+    if (inProgress) setConfirmExit(true)
+    else exit()
   }
 
   async function connect() {
@@ -196,6 +206,28 @@ export default function App() {
       )}
 
       <main>
+        {code && (
+          <div className="backbar">
+            <button className="btn btn-small btn-ghost" onClick={askExit}>🏠 Volver al inicio</button>
+            <span className="muted small">Sala {code}</span>
+          </div>
+        )}
+        {confirmExit && (
+          <div className="modal-bg" onClick={() => setConfirmExit(false)}>
+            <div className="panel modal" onClick={(e) => e.stopPropagation()}>
+              <h2>¿Volver al inicio?</h2>
+              <p>
+                La partida sigue abierta; puedes retomarla con el código <b className="inline-code">{code}</b>{' '}
+                desde "Retomar / ver sala".
+              </p>
+              <p className="muted small">Ojo: si no tiras a tiempo, otro jugador puede forzar tu tirada.</p>
+              <div className="row">
+                <button className="btn" onClick={exit}>Sí, volver al inicio</button>
+                <button className="btn btn-ghost" onClick={() => setConfirmExit(false)}>Seguir jugando</button>
+              </div>
+            </div>
+          </div>
+        )}
         {!address && !code && (
           <section className="panel hero">
             <h2>¡Pura vida, aventurero!</h2>
@@ -236,10 +268,10 @@ export default function App() {
         )}
 
         {address && act && room && room.status.tag === 'Lobby' && (
-          <Lobby room={room} me={address} act={act} run={run} onExit={exit} />
+          <Lobby room={room} me={address} act={act} run={run} onExit={askExit} />
         )}
         {room && room.status.tag !== 'Lobby' && (
-          <Game room={room} tiles={tiles} me={address ?? ''} act={act ?? viewer} run={run} busy={!!busy} onExit={exit} />
+          <Game room={room} tiles={tiles} me={address ?? ''} act={act ?? viewer} run={run} busy={!!busy} onExit={askExit} />
         )}
       </main>
 
