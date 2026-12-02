@@ -5,7 +5,7 @@ Juego de tablero **online para 2 a 4 jugadores**, ambientado en Costa Rica, con 
 ¡Llegá primero al tesoro!
 
 - **Contrato en Testnet:** [`CCUQJRDEFAKK5ZHOSF43RBBA5RRK3BGLB6I7SR57TRK3AVNW3DUBGSL6`](https://stellar.expert/explorer/testnet/contract/CCUQJRDEFAKK5ZHOSF43RBBA5RRK3BGLB6I7SR57TRK3AVNW3DUBGSL6)
-- **Frontend (Vercel):** _pendiente: ver [Despliegue del frontend](#despliegue-del-frontend-en-vercel)_
+- **Frontend (Vercel):** [https://tico-trail-arcade.vercel.app](https://tico-trail-arcade.vercel.app/)
 - **Tecnologías:** Rust + `soroban-sdk 28.0.0`, Stellar CLI, React + Vite + TypeScript, `@stellar/stellar-sdk`,
   Stellar Wallets Kit, bindings generados con `stellar contract bindings typescript`.
 
@@ -250,6 +250,8 @@ SECRET=$(stellar keys show tico-admin) npx tsx --tsconfig tsconfig.app.json scri
 Sin wallet también se puede **observar** una sala: `http://localhost:5173/#/sala/ABCD`.
 
 ### Despliegue del frontend en Vercel
+
+Publicado en **[tico-trail-arcade.vercel.app](https://tico-trail-arcade.vercel.app/)**. Para desplegar otra copia:
 
 1. En Vercel: *Add New → Project* e importar el repo `avwong/Tico-Trail`.
 2. **Root Directory:** `frontend` (el `vercel.json` ya define Vite, `npm run build` y `dist`).
