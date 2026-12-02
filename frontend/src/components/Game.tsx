@@ -166,7 +166,6 @@ export default function Game({ room, tiles, me, act, run, busy, onExit }: Props)
             ))}
           </ol>
         </div>
-        <button className="btn btn-ghost" onClick={onExit}>Salir al inicio</button>
       </aside>
     </div>
   )
